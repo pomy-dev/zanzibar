@@ -2,7 +2,7 @@ import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import {
   LayoutDashboard, UserCog, Briefcase, Calendar, LifeBuoy, FileText,
-  Settings, Currency, GitBranch, Building2
+  Settings, Currency, Building2, Workflow,
 } from 'lucide-react'
 import { Role, ActivityLogEntry } from '@/lib/types'
 import { createActivityLog } from '@/services/auth-services'
@@ -68,7 +68,7 @@ export const menuItems = [
   {
     label: 'Branches',
     href: '/branches',
-    icon: GitBranch,
+    icon: Workflow,
     accesses: ['Overview', 'Branches', 'Users', 'Affiliates', 'Financial', 'Projects', 'Events', 'Grievances', 'E-Filing', 'Settings'],
   },
   {
