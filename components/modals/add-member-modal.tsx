@@ -14,13 +14,14 @@ import { getSupabaseBrowserClient } from '@/lib/supabase/client'
 interface AddMemberModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onSubmit: (member: Omit<Member, 'id' | 'join_date'>) => void | Promise<void>
+  onSubmit: (member: Omit<Member, 'id' | 'join_date'> & { dob?: string }) => void | Promise<void>
   isLoading?: boolean
   branchId?: string
   availableBranches?: { id: string; name: string }[]
+  affiliateId?: string
 }
 
-export function AddMemberModal({ open, onOpenChange, onSubmit, isLoading, branchId, availableBranches }: AddMemberModalProps) {
+export function AddMemberModal({ open, onOpenChange, onSubmit, isLoading, branchId, availableBranches, affiliateId }: AddMemberModalProps) {
   const { user } = useAuth()
   const [loadedBranches, setLoadedBranches] = useState<{ id: string; name: string }[]>([])
   const branches = availableBranches ?? loadedBranches
@@ -78,7 +79,7 @@ export function AddMemberModal({ open, onOpenChange, onSubmit, isLoading, branch
       alert('Please fill in required fields')
       return
     }
-    if (!formData.selectedBranch) {
+    if (!formData.selectedBranch && !affiliateId) {
       alert('Please select a branch')
       return
     }
@@ -92,6 +93,7 @@ export function AddMemberModal({ open, onOpenChange, onSubmit, isLoading, branch
       dob: formData.dob,
       workplace: formData.workplace,
       branch_id: user && (user.role.toLowerCase().replaceAll('_', ' ').includes('branch admin') || user.role.toLowerCase().replaceAll('_', ' ').includes('branch secretary')) ? user.branchId ?? branchId : formData.selectedBranch,
+      ...(affiliateId ? { affiliate_id: affiliateId } : {}),
       address: formData.address,
       next_of_kin: formData.nextOfKinName,
       next_of_kin_phone: formData.nextOfKinPhone
@@ -234,7 +236,7 @@ export function AddMemberModal({ open, onOpenChange, onSubmit, isLoading, branch
           </div>
 
           {/* select branch */}
-          <div>
+          {!affiliateId && <div>
             <Label htmlFor="branch">Branch *</Label>
             {user && (user.role.toLowerCase().replaceAll('_', ' ').includes('branch admin') || user.role.toLowerCase().replaceAll('_', ' ').includes('branch secretary')) ? (
               <div className="px-3 py-2 border border-border rounded-md text-sm bg-muted">
@@ -253,7 +255,7 @@ export function AddMemberModal({ open, onOpenChange, onSubmit, isLoading, branch
                 ))}
               </select>
             )}
-          </div>
+          </div>}
 
           <div className="flex gap-2 justify-end pt-4">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

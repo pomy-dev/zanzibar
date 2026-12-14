@@ -212,7 +212,7 @@ export interface Member {
   gender: 'Male' | 'Female' | 'Other'
   job_category?: string
   subscription_status?: 'Paid' | 'Pending' | 'In arrears'
-  tucoswa_status?: 'Active' | 'Resigned' | 'Deceased' | 'Transferred'
+  tucoswa_status?: 'Active' | 'Resigned' | 'Deceased' | 'Transferred' | 'Inactive'
   photo?: string
   join_date: Date
 }

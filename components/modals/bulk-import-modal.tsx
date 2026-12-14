@@ -26,6 +26,7 @@ interface BulkImportModalProps {
   onSubmit: (members: Partial<Member>[]) => void | Promise<void>
   isLoading?: boolean
   branchId?: string
+  affiliateId?: string
 }
 
 interface Branch {
@@ -55,6 +56,7 @@ export function BulkImportModal({
   onSubmit,
   isLoading,
   branchId,
+  affiliateId,
 }: BulkImportModalProps) {
 
   const { user } = useAuth()
@@ -70,10 +72,10 @@ export function BulkImportModal({
 
   // Load branches when modal opens
   useEffect(() => {
-    if (open) {
+    if (open && !affiliateId) {
       void fetchBranches()
     }
-  }, [open])
+  }, [open, affiliateId])
 
   const fetchBranches = async () => {
     try {
@@ -181,7 +183,7 @@ export function BulkImportModal({
       return
     }
 
-    if (branches.length === 0) {
+    if (!affiliateId && branches.length === 0) {
       alert('Branches have not loaded. Please wait and try again.')
       e.target.value = ''
       return
@@ -284,7 +286,7 @@ export function BulkImportModal({
         if (!nextOfKin) missingFields.push('Next of Kin')
         if (!nextOfKinPhone) missingFields.push('Next of Kin Phone')
 
-        if (!isBranchAdmin && !importedBranchName) {
+        if (!affiliateId && !isBranchAdmin && !importedBranchName) {
           missingFields.push('Branch')
         }
 
@@ -294,7 +296,10 @@ export function BulkImportModal({
           error = `Missing fields: ${missingFields.join(', ')}`
         }
 
-        if (isBranchAdmin) {
+        if (affiliateId) {
+          matchedBranch = importedBranchName ? findBranch(importedBranchName) : undefined
+          if (importedBranchName && !matchedBranch) error = `Branch "${importedBranchName}" does not exist in the system.`
+        } else if (isBranchAdmin) {
 
           matchedBranch = branches.find(
             branch => branch.id === assignedBranchId
@@ -389,6 +394,7 @@ export function BulkImportModal({
         next_of_kin: member.next_of_kin,
         next_of_kin_phone: member.next_of_kin_phone,
         branch_id: member.branch_id,
+        ...(affiliateId ? { affiliate_id: affiliateId } : {}),
       }))
 
     if (validMembers.length === 0) {
@@ -442,7 +448,7 @@ export function BulkImportModal({
                 </p>
 
                 <code className="block text-xs break-words">
-                  name, email, phone, branch
+                  name, email, phone, {affiliateId ? 'memberId (optional), branch (optional)' : 'branch'}
                 </code>
 
                 <p className="font-medium">
@@ -456,10 +462,10 @@ export function BulkImportModal({
 
               </div>
 
-              <p className="mt-2 text-xs">
+              {!affiliateId && <p className="mt-2 text-xs">
                 The branch column must contain a branch name that matches
                 a branch registered in the system.
-              </p>
+              </p>}
 
             </div>
 

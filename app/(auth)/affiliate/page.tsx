@@ -5,10 +5,13 @@ import { useParams, useRouter } from 'next/navigation'
 import { createContext, useCallback, useContext, useMemo, useState, useRef, useEffect } from 'react'
 import {
   ArrowDownRight, ArrowUpRight, CalendarDays, Check, CheckCircle2, ChevronRight,
-  CircleDollarSign, Clock3, FileText, FolderKanban, Headphones, Loader2, MapPin,
+  Clock3, FileText, FolderKanban, Headphones, Loader2, MapPin,
   Pencil, Plus, Save, ShieldCheck, Users, X, Upload, Archive, Trash2, Download,
-  ArrowLeft
+  ArrowLeft, Search, Mail, Smartphone, UserRoundCheck, UserRoundX, IdCard, MoreHorizontal,
+  FileSpreadsheet, FileType2, Printer, Banknote
 } from 'lucide-react'
+import { AddMemberModal } from '@/components/modals/add-member-modal'
+import { BulkImportModal } from '@/components/modals/bulk-import-modal'
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
@@ -18,20 +21,27 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
+import {
+  Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle,
+} from '@/components/ui/sheet'
 import { useAuth } from '@/lib/auth-context'
 import { getSupabaseBrowserClient } from '@/lib/supabase/client'
 import {
   createAffiliatePayment, deleteAffiliateDocument, getAffiliateDocuments,
   getAffiliatePayments, getAffiliateLeadership, getAffiliateStatusHistory,
   uploadAffiliateDocument, updateAffiliateDocument,
-  getAffiliatePaymentReceiptUrl, uploadAffiliatePaymentReceipt,
+  getAffiliatePaymentReceiptUrl, uploadAffiliatePaymentReceipt, updateMember,
 } from '@/services/affiliate-service'
 import { getAllUsersWithRoles } from '@/services/auth-services'
 import { createHelpdeskCase, getHelpdeskCases } from '@/services/help-desk-service'
 import { FileCaseModal } from '@/components/modals/file-case-modal'
 import { DocumentShareMenu } from '@/components/modals/document-share-menu'
-import { HelpDeskCase, AppUser } from '@/lib/types'
+import { HelpDeskCase, AppUser, Member } from '@/lib/types'
 import { toast } from 'sonner'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
+  DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 
 type AffiliateProfile = {
   name: string
@@ -120,6 +130,19 @@ type SupportCase = { id: string; title: string; status: string; updated: string 
 const AffiliateCanManageContext = createContext(false)
 
 const money = (amount: number) => `E${amount.toLocaleString('en-SZ')}`
+
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[character] ?? character))
+
+function downloadBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = fileName
+  anchor.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`
@@ -302,6 +325,22 @@ export function AffiliateDashboardPage() {
   const [extraDetails, setExtraDetails] = useState<AffiliateExtraDetails>({ registrationNumber: '', affiliationDate: '', foundingDate: '', postalAddress: '', website: '', socialMedia: '', correspondenceEmail: '', correspondencePhone: '', bankDetails: '', ageGroups: '' })
   const [statusHistory, setStatusHistory] = useState<any[]>([])
   const [membership, setMembership] = useState<MembershipData>()
+  const [affiliateMembers, setAffiliateMembers] = useState<Member[]>([])
+  const [executiveCommitteeMemberIds, setExecutiveCommitteeMemberIds] = useState<string[]>([])
+  const [committeeDraftIds, setCommitteeDraftIds] = useState<string[]>([])
+  const [isEditingCommittee, setIsEditingCommittee] = useState(false)
+  const [isSavingCommittee, setIsSavingCommittee] = useState(false)
+  const [showCommitteeSheet, setShowCommitteeSheet] = useState(false)
+  const [committeeSearch, setCommitteeSearch] = useState('')
+  const [memberSearch, setMemberSearch] = useState('')
+  const [memberStatusFilter, setMemberStatusFilter] = useState<'all' | 'active' | 'inactive'>('all')
+  const [subscriptionFilter, setSubscriptionFilter] = useState<'all' | 'Paid' | 'Pending' | 'In arrears'>('all')
+  const [joinDateFrom, setJoinDateFrom] = useState('')
+  const [joinDateTo, setJoinDateTo] = useState('')
+  const [memberActionId, setMemberActionId] = useState<string | null>(null)
+  const [showAddMember, setShowAddMember] = useState(false)
+  const [showBulkImport, setShowBulkImport] = useState(false)
+  const [memberBusy, setMemberBusy] = useState(false)
   const [dueRows, setDueRows] = useState<DueRow[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [events, setEvents] = useState<EventItem[]>([])
@@ -379,12 +418,11 @@ export function AffiliateDashboardPage() {
 
       const [{ data: affiliateRow, error: affiliateError },
         loadedCases, loadedDocuments, loadedPayments, loadedLeadership,
-        loadedStatusHistory, projectsResult, eventsResult] = await Promise.all([
+        loadedStatusHistory, projectsResult, eventsResult, membersResult] = await Promise.all([
           supabase
             .from('affiliates')
             .select('*')
-            .eq('id', targetAffiliateId)
-            .single(),
+            .eq('id', targetAffiliateId).single(),
           getHelpdeskCases(supabase),
           getAffiliateDocuments(supabase, targetAffiliateId),
           getAffiliatePayments(supabase, targetAffiliateId),
@@ -392,10 +430,12 @@ export function AffiliateDashboardPage() {
           getAffiliateStatusHistory(supabase, targetAffiliateId),
           supabase.from('projects').select('*').eq('affiliate_id', targetAffiliateId).order('created_at', { ascending: false }),
           supabase.from('events').select('*').eq('affiliate_id', targetAffiliateId).order('event_date', { ascending: true }),
+          supabase.from('members').select('*').eq('affiliate_id', targetAffiliateId).order('created_at', { ascending: false }),
         ])
       if (affiliateError) throw affiliateError
       if (projectsResult.error) throw projectsResult.error
       if (eventsResult.error) throw eventsResult.error
+      if (membersResult.error) throw membersResult.error
       if (cancelled) return
 
       const contact = affiliateRow.correspondence_contact ?? {}
@@ -413,6 +453,7 @@ export function AffiliateDashboardPage() {
         correspondenceEmail: contact.email ?? '', correspondencePhone: contact.phone ?? '', bankDetails: affiliateRow.bank_details ?? '', ageGroups: affiliateRow.age_groups ?? '',
       })
       const breakdown = affiliateRow.gender_breakdown ?? {}
+      console.log('Affiliate membership breakdown:', affiliateRow)
       setMembership({
         declared: affiliateRow.declared_membership ?? 0, paid: affiliateRow.paid_up_membership ?? 0,
         women: breakdown.female ?? 0, men: breakdown.male ?? 0, other: breakdown.other ?? 0,
@@ -420,6 +461,9 @@ export function AffiliateDashboardPage() {
         regions: (affiliateRow.regions ?? []).join(', '), sectors: (affiliateRow.sectors ?? []).join(', '),
         lastCongress: affiliateRow.last_congress_date ?? '', constitutionVersion: affiliateRow.constitution_version ?? '',
       })
+      setExecutiveCommitteeMemberIds(Array.isArray(affiliateRow.executive_committee_member_ids)
+        ? affiliateRow.executive_committee_member_ids.filter((id: unknown): id is string => typeof id === 'string')
+        : [])
       setMonthlyRate(affiliateRow.dues_rate ?? '')
       setLeadership(loadedLeadership.map((leader: any) => ({ position: leader.position, name: leader.name, email: leader.email, phone: leader.phone })))
       setStatusHistory(loadedStatusHistory)
@@ -454,6 +498,10 @@ export function AffiliateDashboardPage() {
       })))
 
       setCurrentAffiliate({ id: affiliateRow.id, name: affiliateRow.official_name })
+      const membersForAffiliate = (membersResult.data ?? [])
+        .filter((member: any) => member.affiliate_id === affiliateRow.id)
+        .map((member: any) => ({ ...member, dob: member.date_of_birth ?? '', join_date: member.join_date }))
+      setAffiliateMembers(membersForAffiliate)
 
       setCases(loadedCases
         ?.filter((item) => item.affiliate_id === targetAffiliateId)
@@ -488,6 +536,235 @@ export function AffiliateDashboardPage() {
     : 0
   const gap = Math.max(0, membership?.declared! - membership?.paid!)
   const totalDues2026 = dueRows.reduce((sum, row) => sum + row.amount, 0)
+  const memberGenderCounts = {
+    men: affiliateMembers.filter((member) => String(member.gender ?? '').toLowerCase() === 'male').length,
+    women: affiliateMembers.filter((member) => String(member.gender ?? '').toLowerCase() === 'female').length,
+    other: affiliateMembers.filter((member) => String(member.gender ?? '').toLowerCase() === 'other').length,
+  }
+  const genderReportedTotal = memberGenderCounts.men + memberGenderCounts.women + memberGenderCounts.other
+  const memberGenderTotal = affiliateMembers.length
+  const genderChartTotal = Math.max(1, memberGenderTotal)
+  const genderUnspecified = Math.max(0, memberGenderTotal - genderReportedTotal)
+  const activeSubscribed = affiliateMembers.filter((member) => (member.tucoswa_status ?? 'Active') === 'Active' && member.subscription_status === 'Paid').length
+  const activeSubscriptionPct = affiliateMembers.length
+    ? Math.round((activeSubscribed / affiliateMembers.length) * 100)
+    : 0
+  const unpaidSubscriptionCount = affiliateMembers.filter((member) => member.subscription_status !== 'Paid').length
+  const activeMemberCount = affiliateMembers.filter((member) => (member.tucoswa_status ?? 'Active') === 'Active').length
+  const genderFemaleEnd = memberGenderCounts.women / genderChartTotal * 100
+  const genderMaleEnd = genderFemaleEnd + memberGenderCounts.men / genderChartTotal * 100
+  const genderOtherEnd = genderMaleEnd + memberGenderCounts.other / genderChartTotal * 100
+
+  const filteredAffiliateMembers = useMemo(() => {
+    const query = memberSearch.trim().toLowerCase()
+    return affiliateMembers.filter((member) => {
+      const active = (member.tucoswa_status ?? 'Active') === 'Active'
+      const matchesStatus = memberStatusFilter === 'all' || (memberStatusFilter === 'active' ? active : !active)
+      const subscriptionStatus = member.subscription_status ?? 'Pending'
+      const matchesSubscription = subscriptionFilter === 'all' || subscriptionStatus === subscriptionFilter
+      const joinDate = String(member.join_date ?? '').slice(0, 10)
+      const matchesJoinDate = (!joinDateFrom || joinDate >= joinDateFrom) && (!joinDateTo || joinDate <= joinDateTo)
+      const matchesQuery = !query || [member.member_id, member.name, member.email, member.phone]
+        .some((value) => String(value ?? '').toLowerCase().includes(query))
+      return matchesStatus && matchesSubscription && matchesJoinDate && matchesQuery
+    })
+  }, [affiliateMembers, memberSearch, memberStatusFilter, subscriptionFilter, joinDateFrom, joinDateTo])
+
+  const committeeMembers = useMemo(
+    () => affiliateMembers.filter((member) => executiveCommitteeMemberIds.includes(member.id)),
+    [affiliateMembers, executiveCommitteeMemberIds],
+  )
+  const filteredCommitteeCandidates = useMemo(() => {
+    const query = committeeSearch.trim().toLowerCase()
+    if (!query) return affiliateMembers
+    return affiliateMembers.filter((member) => [member.member_id, member.name, member.email, member.phone]
+      .some((value) => String(value ?? '').toLowerCase().includes(query)))
+  }, [affiliateMembers, committeeSearch])
+
+  useEffect(() => {
+    if (!canManage || !currentAffiliate || !affiliate || affiliateMembers.length === 0) return
+    if (activeSubscribed / affiliateMembers.length <= 0.5 || affiliate.standing === 'Good standing') return
+
+    const supabase = getSupabaseBrowserClient()
+    if (!supabase) return
+    void supabase.from('affiliates')
+      .update({ financial_standing: 'Good standing', updated_at: new Date().toISOString() })
+      .eq('id', currentAffiliate.id)
+      .then(({ error }) => {
+        if (error) {
+          toast.error(`Unable to update financial standing: ${error.message}`)
+          return
+        }
+        setAffiliate((previous) => previous ? { ...previous, standing: 'Good standing' } : previous)
+        setSavingBanner('Financial standing updated to Good standing: more than half of members have active subscriptions.')
+        window.setTimeout(() => setSavingBanner(null), 4000)
+      })
+  }, [activeSubscribed, affiliate, affiliateMembers.length, canManage, currentAffiliate])
+
+  const saveAffiliateMembers = async (incoming: Partial<Member>[]) => {
+    if (!currentAffiliate) throw new Error('Affiliate is not loaded.')
+    setMemberBusy(true)
+    try {
+      const supabase = getSupabaseBrowserClient()
+      if (!supabase) throw new Error('Supabase is not configured.')
+      const rows = incoming.map((member) => ({
+        member_id: member.member_id || `ZATUC-M-${crypto.randomUUID().slice(0, 8)}`,
+        name: member.name?.trim() ?? '', email: member.email?.trim() ?? '', phone: member.phone?.trim() ?? '',
+        gender: member.gender || 'Other', date_of_birth: (member as any).dob ?? (member as any).date_of_birth ?? null,
+        workplace: member.workplace ?? '', address: member.address ?? '', next_of_kin: member.next_of_kin ?? '',
+        next_of_kin_phone: member.next_of_kin_phone ?? '', branch_id: member.branch_id || null,
+        affiliate_id: currentAffiliate.id, tucoswa_status: 'Active', subscription_status: 'Pending',
+        join_date: new Date().toISOString().slice(0, 10),
+      }))
+      const { data, error } = await supabase.from('members').insert(rows).select('*');
+      if (error) throw error
+      setAffiliateMembers((previous) => [...(data ?? []).map((member: any) => ({ ...member, dob: member.date_of_birth ?? '' })), ...previous])
+      toast.success(`${data?.length ?? 0} member${data?.length === 1 ? '' : 's'} added to ${currentAffiliate.name}.`)
+    } catch (error) {
+      console.error('Unable to save affiliate members:', error)
+      toast.error(error instanceof Error ? error.message : 'Unable to save members.')
+      throw error
+    } finally {
+      setMemberBusy(false)
+    }
+  }
+
+  const toggleMemberStatus = async (member: Member) => {
+    if (!canManage) return
+    const isActive = (member.tucoswa_status ?? 'Active') === 'Active'
+    const nextStatus: Member['tucoswa_status'] = isActive ? 'Resigned' : 'Active'
+    if (isActive && !window.confirm(`Deactivate ${member.name}? This will mark the record as Resigned.`)) return
+    const supabase = getSupabaseBrowserClient()
+    if (!supabase) { toast.error('Supabase is not configured.'); return }
+    setMemberActionId(member.id)
+    try {
+      const saved = await updateMember(supabase, member.id, { tucoswa_status: nextStatus } as Partial<Member>)
+      setAffiliateMembers((previous) => previous.map((item) => item.id === member.id ? { ...item, ...saved } : item))
+      toast.success(`${member.name} ${nextStatus === 'Active' ? 'activated' : 'deactivated'}.`)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to update member status.')
+    } finally {
+      setMemberActionId(null)
+    }
+  }
+
+  const removeAffiliateMember = async (member: Member) => {
+    if (!canManage || !window.confirm(`Permanently remove ${member.name} (${member.member_id})? This cannot be undone.`)) return
+    const supabase = getSupabaseBrowserClient()
+    if (!supabase) { toast.error('Supabase is not configured.'); return }
+    setMemberActionId(member.id)
+    try {
+      const { error } = await supabase.from('members').delete().eq('id', member.id).select('id').single()
+      if (error) throw error
+      setAffiliateMembers((previous) => previous.filter((item) => item.id !== member.id))
+      toast.success(`${member.name} was removed from the affiliate register.`)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to remove member.')
+    } finally {
+      setMemberActionId(null)
+    }
+  }
+
+  const messageMember = (member: Member, channel: 'email' | 'sms') => {
+    const message = `Hello ${member.name}, this is ${affiliate?.acronym || 'your affiliate'} regarding your membership.`
+    if (channel === 'email') {
+      if (!member.email) { toast.error('This member does not have an email address.'); return }
+      const subject = `Membership update from ${affiliate?.acronym || 'your affiliate'}`
+      window.location.assign(`mailto:${encodeURIComponent(member.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`)
+      return
+    }
+    if (!member.phone) { toast.error('This member does not have a phone number.'); return }
+    window.location.assign(`sms:${encodeURIComponent(member.phone)}?body=${encodeURIComponent(message)}`)
+  }
+
+  const printMemberCard = (member: Member) => {
+    const cardWindow = window.open('', '_blank', 'width=900,height=650')
+    if (!cardWindow) { toast.error('Allow pop-ups to generate the membership card.'); return }
+    const joined = member.join_date ? new Date(member.join_date).toLocaleDateString() : 'Not recorded'
+    const name = escapeHtml(member.name)
+    const memberId = escapeHtml(member.member_id || '—')
+    const affiliateName = escapeHtml(affiliate?.name || 'ZATUC Affiliate')
+    const affiliateCode = escapeHtml(affiliate?.acronym || '')
+    const status = escapeHtml(member.tucoswa_status || 'Active')
+    cardWindow.opener = null
+    cardWindow.document.open()
+    cardWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Membership card · ${memberId}</title><style>
+      *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#eef2f4;font-family:Arial,sans-serif;color:#10221d}.card{width:3.375in;height:2.125in;padding:22px;border-radius:18px;background:linear-gradient(135deg,#071d25,#123d36 72%,#116449);color:#fff;box-shadow:0 20px 60px #10221d30;position:relative;overflow:hidden}.card:after{content:"";position:absolute;width:190px;height:190px;border:1px solid #ffffff20;border-radius:50%;right:-48px;top:-74px;box-shadow:0 0 0 22px #ffffff08,0 0 0 44px #ffffff06}.brand{font-size:10px;letter-spacing:2px;text-transform:uppercase;color:#b5ecd6}.name{font-size:22px;font-weight:700;margin:26px 0 5px;max-width:90%;overflow-wrap:anywhere}.id{font-family:monospace;font-size:12px;letter-spacing:1px;color:#d9f5e7}.bottom{position:absolute;left:22px;right:22px;bottom:18px;display:flex;justify-content:space-between;align-items:end;gap:12px}.label{font-size:8px;letter-spacing:1.2px;text-transform:uppercase;color:#b3cbc2}.value{margin-top:4px;font-size:10px;font-weight:600}.status{border:1px solid #ffffff40;border-radius:99px;padding:6px 9px;font-size:9px;text-transform:uppercase;white-space:nowrap}.print{position:fixed;top:20px;right:20px;padding:10px 16px;border:0;border-radius:8px;background:#0f766e;color:#fff;font-weight:700;cursor:pointer}@media print{body{min-height:0;background:#fff}.card{box-shadow:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}.print{display:none}}
+      </style></head><body><main class="card"><div class="brand">ZATUC · ${affiliateCode}</div><div class="name">${name}</div><div class="id">${memberId}</div><div class="bottom"><div><div class="label">Affiliate</div><div class="value">${affiliateName}</div><div class="label" style="margin-top:8px">Member since · ${escapeHtml(joined)}</div></div><div class="status">${status}</div></div></main><button class="print" onclick="window.print()">Print / Save as PDF</button></body></html>`)
+    cardWindow.document.close()
+    cardWindow.focus()
+  }
+
+  const getMemberExportRows = () => filteredAffiliateMembers.map((member) => ({
+    'Member ID': member.member_id || '',
+    'Full Name': member.name || '',
+    Status: member.tucoswa_status || 'Active',
+    'Subscription Status': member.subscription_status || 'Pending',
+    'Join Date': member.join_date ? new Date(member.join_date).toLocaleDateString() : '',
+    Email: member.email || '',
+    Phone: member.phone || '',
+  }))
+
+  const memberReportFileStem = () => `${(affiliate?.acronym || 'affiliate').toLowerCase().replace(/[^a-z0-9-]+/g, '-')}-members`
+
+  const exportMemberList = async (format: 'excel' | 'csv' | 'word') => {
+    const rows = getMemberExportRows()
+    if (format === 'csv') {
+      const columns = Object.keys(rows[0] ?? { 'Member ID': '', 'Full Name': '', Status: '', 'Subscription Status': '', 'Join Date': '', Email: '', Phone: '' })
+      const csv = [columns, ...rows.map((row) => columns.map((column) => String(row[column as keyof typeof row] ?? '')))]
+        .map((line) => line.map((value) => `"${value.replace(/"/g, '""')}"`).join(','))
+        .join('\r\n')
+      downloadBlob(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }), `${memberReportFileStem()}.csv`)
+      return
+    }
+
+    if (format === 'excel') {
+      try {
+        const XLSX = await import('xlsx')
+        const worksheet = XLSX.utils.json_to_sheet(rows)
+        worksheet['!cols'] = [{ wch: 20 }, { wch: 28 }, { wch: 16 }, { wch: 22 }, { wch: 16 }, { wch: 30 }, { wch: 20 }]
+        const workbook = XLSX.utils.book_new()
+        XLSX.utils.book_append_sheet(workbook, worksheet, 'Members')
+        XLSX.writeFile(workbook, `${memberReportFileStem()}.xlsx`)
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Unable to create the Excel file.')
+      }
+      return
+    }
+
+    try {
+      const { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow } = await import('docx')
+      const columns = Object.keys(rows[0] ?? { 'Member ID': '', 'Full Name': '', Status: '', 'Subscription Status': '', 'Join Date': '', Email: '', Phone: '' })
+      const tableRows = [columns, ...rows.map((row) => columns.map((column) => String(row[column as keyof typeof row] ?? '')))]
+      const table = new Table({ rows: tableRows.map((values) => new TableRow({ children: values.map((value) => new TableCell({ children: [new Paragraph(value)] })) })) })
+      const report = new Document({
+        sections: [{
+          children: [
+            new Paragraph({ text: `${affiliate?.name || 'Affiliate'} member register`, heading: HeadingLevel.TITLE }),
+            new Paragraph(`Members shown: ${rows.length} · Active subscriptions: ${activeSubscribed} of ${affiliateMembers.length} (${activeSubscriptionPct}%)`),
+            new Paragraph(`Generated ${new Date().toLocaleString()}`),
+            table,
+          ]
+        }]
+      })
+      downloadBlob(await Packer.toBlob(report), `${memberReportFileStem()}.docx`)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to create the Word document.')
+    }
+  }
+
+  const exportMemberListPdf = () => {
+    const reportWindow = window.open('', '_blank', 'width=1100,height=800')
+    if (!reportWindow) { toast.error('Allow pop-ups to generate the PDF report.'); return }
+    const rows = getMemberExportRows()
+    const headings = Object.keys(rows[0] ?? { 'Member ID': '', 'Full Name': '', Status: '', 'Subscription Status': '', 'Join Date': '', Email: '', Phone: '' })
+    const tableRows = rows.map((row) => `<tr>${headings.map((heading) => `<td>${escapeHtml(String(row[heading as keyof typeof row] ?? ''))}</td>`).join('')}</tr>`).join('')
+    reportWindow.document.open()
+    reportWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(memberReportFileStem())}</title><style>body{font-family:Arial,sans-serif;color:#14231e;padding:28px}h1{font-size:22px;margin:0 0 6px}.meta{color:#52635c;font-size:12px;margin:0 0 18px}.summary{display:flex;gap:20px;margin:16px 0;padding:12px;background:#f1f5f3;border-radius:8px;font-size:13px}table{width:100%;border-collapse:collapse;font-size:10px}th,td{border:1px solid #d6dfda;padding:7px;text-align:left;overflow-wrap:anywhere}th{background:#eaf1ed;text-transform:uppercase;font-size:9px;letter-spacing:.04em}.print{position:fixed;right:24px;top:20px;padding:10px 14px;background:#0f766e;color:white;border:0;border-radius:6px;cursor:pointer}@media print{body{padding:0}.print{display:none}thead{display:table-header-group}tr{break-inside:avoid}}</style></head><body><button class="print" onclick="window.print()">Print / Save as PDF</button><h1>${escapeHtml(affiliate?.name || 'Affiliate')} member register</h1><p class="meta">Generated ${escapeHtml(new Date().toLocaleString())} · ${rows.length} filtered records</p><div class="summary"><strong>Total members: ${affiliateMembers.length}</strong><strong>Active subscriptions: ${activeSubscribed} (${activeSubscriptionPct}%)</strong><strong>Financial standing: ${escapeHtml(affiliate?.standing || 'Not recorded')}</strong></div><table><thead><tr>${headings.map((heading) => `<th>${escapeHtml(heading)}</th>`).join('')}</tr></thead><tbody>${tableRows || `<tr><td colspan="${headings.length}">No members match these filters.</td></tr>`}</tbody></table></body></html>`)
+    reportWindow.document.close()
+    reportWindow.focus()
+    reportWindow.setTimeout(() => reportWindow.print(), 300)
+  }
 
   const touchUpdated = useCallback(() => {
     const stamp = new Date().toLocaleDateString('en-GB', {
@@ -557,6 +834,31 @@ export function AffiliateDashboardPage() {
     },
     [canManage, currentAffiliate, touchUpdated],
   )
+
+  const saveExecutiveCommittee = async () => {
+    if (!canManage || !currentAffiliate) return
+    const supabase = getSupabaseBrowserClient()
+    if (!supabase) { toast.error('Supabase is not configured.'); return }
+    setIsSavingCommittee(true)
+    try {
+      const selectedIds = [...new Set(committeeDraftIds)]
+      const { error } = await supabase.from('affiliates').update({
+        executive_committee_member_ids: selectedIds,
+        executive_committee_size: selectedIds.length,
+        updated_at: new Date().toISOString(),
+      }).eq('id', currentAffiliate.id)
+      if (error) throw error
+      setExecutiveCommitteeMemberIds(selectedIds)
+      setMembership((previous) => previous ? { ...previous, executiveCommittee: selectedIds.length } : previous)
+      setIsEditingCommittee(false)
+      toast.success(`Executive committee saved with ${selectedIds.length} member${selectedIds.length === 1 ? '' : 's'}.`)
+      touchUpdated()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to save the executive committee.')
+    } finally {
+      setIsSavingCommittee(false)
+    }
+  }
 
   const updateExtraDetail = async (key: keyof AffiliateExtraDetails, value: string) => {
     if (!canManage || !currentAffiliate) return
@@ -885,7 +1187,7 @@ export function AffiliateDashboardPage() {
       `Affiliation date: ${extraDetails.affiliationDate || 'Not recorded'}`,
       `Founding date: ${extraDetails.foundingDate || 'Not recorded'}`,
       `Declared membership: ${membership?.declared}`, `Paid-up membership: ${membership?.paid}`,
-      `Women / men / other: ${membership?.women} / ${membership?.men} / ${membership?.other}`,
+      `Women / men / other (member register): ${memberGenderCounts.women} / ${memberGenderCounts.men} / ${memberGenderCounts.other}`,
       `Shop stewards: ${membership?.stewards}`, `Regions: ${membership?.regions || 'Not recorded'}`,
       `Sectors: ${membership?.sectors || 'Not recorded'}`, `Documents: ${documents.length}`,
       `Leadership: ${leadership.map(person => `${person.position}: ${person.name}`).join('; ') || 'Not recorded'}`,
@@ -1062,7 +1364,7 @@ export function AffiliateDashboardPage() {
                     detail={`${paidUpPct}% paid-up`}
                   />
                   <Metric
-                    icon={CircleDollarSign}
+                    icon={Banknote}
                     label="Dues recorded · 2026"
                     value={money(totalDues2026)}
                     helper={`Last payment: ${dueRows[0]?.date ?? '—'}`}
@@ -1116,9 +1418,9 @@ export function AffiliateDashboardPage() {
                         </p>
                       </div>
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                        <MiniStat label="Women" value={membership!.women.toLocaleString()} />
-                        <MiniStat label="Men" value={membership!.men.toLocaleString()} />
-                        <MiniStat label="Other" value={membership!.other.toLocaleString()} />
+                        <MiniStat label="Women" value={memberGenderCounts.women.toLocaleString()} />
+                        <MiniStat label="Men" value={memberGenderCounts.men.toLocaleString()} />
+                        <MiniStat label="Other" value={memberGenderCounts.other.toLocaleString()} />
                         <MiniStat label="Shop stewards" value={String(membership!.stewards)} />
                       </div>
                     </CardContent>
@@ -1268,75 +1570,240 @@ export function AffiliateDashboardPage() {
             {section === 'Membership' && (
               <Panel
                 title="Membership & leadership"
-                intro={canManage ? 'Update the affiliate return and registered contacts.' : 'View the affiliate return and registered contacts.'}
+                intro={canManage ? 'Manage members, update the affiliate return, and maintain registered contacts.' : 'View members, the affiliate return, and registered contacts.'}
               >
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  <EditableNumberField
-                    label="Declared members"
-                    value={membership!.declared}
-                    onSave={(v) => updateMembership('declared', v)}
-                  />
-                  <EditableNumberField
-                    label="Paid-up members"
-                    value={membership!.paid}
-                    onSave={(v) => updateMembership('paid', v)}
-                  />
-                  <EditableNumberField
-                    label="Executive committee"
-                    value={membership!.executiveCommittee}
-                    onSave={(v) => updateMembership('executiveCommittee', v)}
-                  />
-                  <EditableNumberField
-                    label="Women"
-                    value={membership!.women}
-                    onSave={(v) => updateMembership('women', v)}
-                  />
-                  <EditableNumberField
-                    label="Men"
-                    value={membership!.men}
-                    onSave={(v) => updateMembership('men', v)}
-                  />
-                  <EditableNumberField
-                    label="Other"
-                    value={membership!.other}
-                    onSave={(v) => updateMembership('other', v)}
-                  />
-                  <EditableNumberField
-                    label="Shop stewards"
-                    value={membership!.stewards}
-                    onSave={(v) => updateMembership('stewards', v)}
-                  />
-                </div>
+                <section className="space-y-5 rounded-2xl border bg-gradient-to-br from-background via-background to-emerald-50/50 p-4 md:p-6">
+                  <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <div className="rounded-xl bg-primary/10 p-2 text-primary"><Users className="h-5 w-5" /></div><h3 className="text-lg font-semibold tracking-tight">Member register</h3></div>
+                      <p className="mt-1 text-sm text-muted-foreground">Member records, activity, and subscription standing for {currentAffiliate.name}.</p>
+                    </div>
+                    {canManage && <div className="flex flex-wrap gap-2">
+                      <Button variant="outline" className="gap-2" onClick={() => setShowBulkImport(true)}><Upload className="h-4 w-4" />Bulk import</Button>
+                      <Button className="gap-2" onClick={() => setShowAddMember(true)}><Plus className="h-4 w-4" />Add member</Button>
+                    </div>}
+                  </div>
 
-                <div className="grid gap-3 md:grid-cols-2">
-                  <EditableField
-                    label="Regions represented"
-                    value={membership!.regions}
-                    onSave={(v) => updateMembership('regions', v)}
-                  />
-                  <EditableField
-                    label="Sectors"
-                    value={membership!.sectors}
-                    onSave={(v) => updateMembership('sectors', v)}
-                  />
-                  <EditableField
-                    label="Last congress"
-                    value={membership!.lastCongress}
-                    onSave={(v) => updateMembership('lastCongress', v)}
-                  />
-                  <EditableField
-                    label="Constitution version"
-                    value={membership!.constitutionVersion}
-                    onSave={(v) => updateMembership('constitutionVersion', v)}
-                  />
-                </div>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <div className="rounded-xl border bg-card p-4"><p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Member records</p><p className="mt-2 text-2xl font-semibold">{affiliateMembers.length.toLocaleString()}</p><p className="mt-1 text-xs text-muted-foreground">People in this register</p></div>
+                    <div className="rounded-xl border bg-card p-4"><p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Active members</p><p className="mt-2 text-2xl font-semibold text-emerald-700">{activeMemberCount.toLocaleString()}</p><p className="mt-1 text-xs text-muted-foreground">{affiliateMembers.length - activeMemberCount} inactive</p></div>
+                    <div className="rounded-xl border bg-card p-4"><p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Active subscriptions</p><p className="mt-2 text-2xl font-semibold">{activeSubscribed.toLocaleString()} <span className="text-base font-medium text-muted-foreground">/ {affiliateMembers.length.toLocaleString()}</span></p><p className="mt-1 text-xs text-muted-foreground">{activeSubscriptionPct}% of registered members · active and paid</p></div>
+                    <div className="rounded-xl border bg-card p-4"><p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Needs subscription follow-up</p><p className="mt-2 text-2xl font-semibold text-amber-700">{unpaidSubscriptionCount.toLocaleString()}</p><p className="mt-1 text-xs text-muted-foreground">Pending or in arrears</p></div>
+                  </div>
 
-                <div className="rounded-xl border p-4">
-                  <h3 className="font-medium">Registered leadership</h3>
-                  {leadership.length ? <div className="mt-3 divide-y">{leadership.map((leader, index) => <div key={`${leader.position}-${index}`} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2 text-sm"><span className="font-medium">{leader.position}</span><span>{leader.name}{leader.email ? ` · ${leader.email}` : ''}{leader.phone ? ` · ${leader.phone}` : ''}</span></div>)}</div> : <p className="mt-2 text-sm text-muted-foreground">No leadership details recorded.</p>}
-                </div>
+                  <div className="grid gap-4 xl:grid-cols-[0.85fr_1.15fr]">
+                    <div className="rounded-xl border bg-card p-4 md:p-5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div><h4 className="font-semibold">Member gender breakdown</h4><p className="mt-1 text-sm text-muted-foreground">Gender of members linked to this affiliate</p></div>
+                        <Badge variant="secondary">{memberGenderTotal.toLocaleString()} members</Badge>
+                      </div>
 
-                <p className="rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">Changes are saved to the selected affiliate record.</p>
+                      {/* Piechat-like view */}
+                      <div className="mt-5 flex flex-wrap items-center justify-center gap-6 sm:justify-start">
+                        {/* Piechat-like circle */}
+                        <div className="relative h-36 w-36 shrink-0 rounded-full ring-1 ring-border/70" role="img" aria-label={`Affiliate member gender breakdown: ${memberGenderCounts.women} women, ${memberGenderCounts.men} men, ${memberGenderCounts.other} other${genderUnspecified ? `, ${genderUnspecified} unspecified` : ''}`} style={{ background: `conic-gradient(#db2777 0% ${genderFemaleEnd}%, #2563eb ${genderFemaleEnd}% ${genderMaleEnd}%, #8b5cf6 ${genderMaleEnd}% ${genderOtherEnd}%, #cbd5e1 ${genderOtherEnd}% 100%)` }}>
+                          <div className="absolute inset-[18px] flex flex-col items-center justify-center rounded-full border bg-card text-center shadow-inner">
+                            <span className="text-2xl font-bold tracking-tight">{memberGenderTotal.toLocaleString()}</span>
+                            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Members</span>
+                            <span className="text-[10px] text-muted-foreground">linked</span>
+                          </div>
+                        </div>
+
+                        {/* Legend-like */}
+                        <div className="grid min-w-[150px] flex-1 grid-cols-2 gap-x-4 gap-y-3 text-sm">
+                          <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-pink-600" /><span className="text-muted-foreground">Women</span><strong className="ml-auto">{memberGenderCounts.women.toLocaleString()}</strong></div>
+                          <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-blue-600" /><span className="text-muted-foreground">Men</span><strong className="ml-auto">{memberGenderCounts.men.toLocaleString()}</strong></div>
+                          <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-violet-500" /><span className="text-muted-foreground">Other</span><strong className="ml-auto">{memberGenderCounts.other.toLocaleString()}</strong></div>
+                          {genderUnspecified > 0 && <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-slate-300" /><span className="text-muted-foreground">Unspecified</span><strong className="ml-auto">{genderUnspecified.toLocaleString()}</strong></div>}
+                        </div>
+                      </div>
+                      <p className="mt-4 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">These figures are calculated from member records assigned to this affiliate.</p>
+                    </div>
+
+                    <div className="space-y-4 rounded-xl border bg-card p-4 md:p-5">
+                      <div className="gap-3">
+                        <div>
+                          <h4 className="font-semibold">Find a member</h4>
+                          <p className="mt-1 text-sm text-muted-foreground">Search, filter by standing or join date, then export the matching register.</p>
+                        </div>
+                        <div className="relative w-full mt-4">
+                          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} placeholder="Search ID, name, email, phone…" className="pl-9" aria-label="Search members" /></div>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                        <label className="space-y-1.5 text-xs font-medium text-muted-foreground">Member status
+                          <select aria-label="Filter members by status" value={memberStatusFilter} onChange={(event) => setMemberStatusFilter(event.target.value as typeof memberStatusFilter)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm font-normal text-foreground">
+                            <option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1.5 text-xs font-medium text-muted-foreground">Subscription status
+                          <select aria-label="Filter by subscription status" value={subscriptionFilter} onChange={(event) => setSubscriptionFilter(event.target.value as typeof subscriptionFilter)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm font-normal text-foreground">
+                            <option value="all">All subscriptions</option><option value="Paid">Paid</option><option value="Pending">Pending</option><option value="In arrears">In arrears</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1.5 text-xs font-medium text-muted-foreground">Joined from
+                          <Input type="date" aria-label="Joined from date" value={joinDateFrom} max={joinDateTo || undefined} onChange={(event) => setJoinDateFrom(event.target.value)} className="font-normal text-foreground" />
+                        </label>
+                        <label className="space-y-1.5 text-xs font-medium text-muted-foreground">Joined to
+                          <Input type="date" aria-label="Joined to date" value={joinDateTo} min={joinDateFrom || undefined} onChange={(event) => setJoinDateTo(event.target.value)} className="font-normal text-foreground" />
+                        </label>
+                      </div>
+                      <div className="flex flex-col justify-between gap-3 border-t pt-3 sm:flex-row sm:items-center">
+                        <p className="text-xs text-muted-foreground">Showing <span className="font-semibold text-foreground">{filteredAffiliateMembers.length}</span> of {affiliateMembers.length} member records</p>
+                        <div className="flex flex-wrap gap-2" aria-label="Export filtered member list">
+                          <Button type="button" size="sm" variant="outline" onClick={() => void exportMemberList('excel')}><FileSpreadsheet className="mr-1.5 h-4 w-4 text-emerald-700" />Excel</Button>
+                          <Button type="button" size="sm" variant="outline" onClick={() => void exportMemberList('csv')}><Download className="mr-1.5 h-4 w-4" />CSV</Button>
+                          <Button type="button" size="sm" variant="outline" onClick={() => void exportMemberList('word')}><FileType2 className="mr-1.5 h-4 w-4 text-blue-700" />Word</Button>
+                          <Button type="button" size="sm" variant="outline" onClick={exportMemberListPdf}><Printer className="mr-1.5 h-4 w-4" />PDF</Button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="overflow-hidden rounded-xl border bg-card">
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[920px] text-left text-sm">
+                        <thead className="border-b bg-muted/50 text-xs uppercase tracking-wide text-muted-foreground">
+                          <tr>
+                            <th className="px-4 py-3 font-semibold">Member ID</th>
+                            <th className="px-4 py-3 font-semibold">Full Name</th>
+                            <th className="px-4 py-3 font-semibold">Status</th>
+                            <th className="px-4 py-3 font-semibold">Subscription Status</th>
+                            <th className="px-4 py-3 font-semibold">Join Date</th><th className="px-4 py-3 text-right font-semibold">Actions</th></tr>
+                        </thead>
+                        <tbody className="divide-y">
+                          {filteredAffiliateMembers.map((member) => {
+                            const isActive = (member.tucoswa_status ?? 'Active') === 'Active'
+                            const busy = memberActionId === member.id
+                            return <tr key={member.id} className="transition-colors hover:bg-muted/30">
+                              <td className="px-4 py-3.5"><span className="rounded-md bg-muted px-2 py-1 font-mono text-xs font-semibold">{member.member_id || '—'}</span></td>
+                              <td className="px-4 py-3.5"><div className="font-medium">{member.name || 'Unnamed member'}</div><div className="mt-0.5 text-xs text-muted-foreground">{member.email || member.phone || 'No contact details'}</div></td>
+                              <td className="px-4 py-3.5"><Badge variant={isActive ? 'default' : 'secondary'} className={isActive ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-100' : ''}><span className={`mr-1.5 h-1.5 w-1.5 rounded-full ${isActive ? 'bg-emerald-600' : 'bg-slate-400'}`} />{member.tucoswa_status || 'Active'}</Badge></td>
+                              <td className="px-4 py-3.5"><Badge variant="outline" className={member.subscription_status === 'Paid' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : member.subscription_status === 'In arrears' ? 'border-amber-200 bg-amber-50 text-amber-800' : ''}>{member.subscription_status || 'Pending'}</Badge></td>
+                              <td className="px-4 py-3.5 text-muted-foreground">{member.join_date && !Number.isNaN(new Date(member.join_date).getTime()) ? new Date(member.join_date).toLocaleDateString() : '—'}</td>
+                              <td className="px-4 py-3.5 text-right">
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger disabled={busy} className="inline-flex h-9 items-center justify-center gap-2 rounded-md border bg-background px-3 text-sm font-medium shadow-sm transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50" aria-label={`Actions for ${member.name}`}><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end" className="w-36">
+                                    <DropdownMenuGroup>
+                                      <DropdownMenuLabel>Member actions</DropdownMenuLabel>
+                                      <DropdownMenuItem disabled={!canManage || busy} onClick={() => void toggleMemberStatus(member)}>
+                                        {isActive ?
+                                          <><UserRoundX />Deactivate</>
+                                          : <><UserRoundCheck />Activate</>}
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem onClick={() => messageMember(member, 'email')}><Mail />Send email</DropdownMenuItem>
+                                      <DropdownMenuItem onClick={() => messageMember(member, 'sms')}><Smartphone />Send SMS</DropdownMenuItem>
+                                      <DropdownMenuItem onClick={() => printMemberCard(member)}><IdCard />Get card</DropdownMenuItem>
+                                    </DropdownMenuGroup>
+                                    {canManage && <><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" disabled={busy} onClick={() => void removeAffiliateMember(member)}><Trash2 />Remove</DropdownMenuItem></>}
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </td>
+                            </tr>
+                          })}
+                          {filteredAffiliateMembers.length === 0 && <tr><td colSpan={6} className="px-6 py-14 text-center"><div className="mx-auto flex max-w-sm flex-col items-center"><div className="rounded-full bg-muted p-3"><Users className="h-5 w-5 text-muted-foreground" /></div><p className="mt-3 font-medium">{affiliateMembers.length ? 'No matching members' : 'No members in this register yet'}</p><p className="mt-1 text-sm text-muted-foreground">{affiliateMembers.length ? 'Try another search or status filter.' : 'Add a member or import your affiliate list to get started.'}</p>{canManage && !affiliateMembers.length && <Button className="mt-4" onClick={() => setShowAddMember(true)}><Plus className="mr-2 h-4 w-4" />Add first member</Button>}</div></td></tr>}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="space-y-5 rounded-2xl border bg-gradient-to-br from-muted/40 via-background to-background p-4 md:p-6">
+                  <div className="flex items-start gap-3">
+                    <div className="rounded-xl bg-primary/10 p-2.5 text-primary"><ShieldCheck className="h-5 w-5" /></div>
+                    <div><h3 className="text-lg font-semibold tracking-tight">Affiliate return & leadership</h3><p className="mt-1 text-sm text-muted-foreground">Maintain this affiliate’s declared figures, executive committee, and governance details.</p></div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <EditableNumberField
+                      label="Declared members"
+                      value={membership!.declared}
+                      onSave={(v) => updateMembership('declared', v)}
+                    />
+                    <EditableNumberField
+                      label="Shop stewards"
+                      value={membership!.stewards}
+                      onSave={(v) => updateMembership('stewards', v)}
+                    />
+                  </div>
+
+                  <div className="overflow-hidden rounded-2xl border bg-card shadow-sm">
+                    <div className="flex flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center md:p-5">
+                      <div className="flex items-center gap-3">
+                        <div className="rounded-xl bg-violet-100 p-2.5 text-violet-700"><Users className="h-5 w-5" /></div>
+                        <div>
+                          <h4 className="font-semibold">Executive committee</h4>
+                          <p className="mt-1 text-sm text-muted-foreground">Choose committee members from this affiliate’s member register.</p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button type="button" variant="outline" disabled={committeeMembers.length === 0 && !(membership?.executiveCommittee ?? 0)} onClick={() => setShowCommitteeSheet(true)}>
+                          View committee <span className="ml-1 rounded-full bg-muted px-2 py-0.5 text-xs font-semibold">{committeeMembers.length || membership?.executiveCommittee || 0}</span>
+                        </Button>
+                        {canManage && !isEditingCommittee && <Button type="button" onClick={() => { setCommitteeDraftIds(executiveCommitteeMemberIds); setIsEditingCommittee(true) }}>
+                          <Pencil className="mr-2 h-4 w-4" />Edit committee
+                        </Button>}
+                      </div>
+                    </div>
+                    {isEditingCommittee && canManage && <div className="space-y-4 border-t bg-muted/20 p-4 md:p-5">
+                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+                        <div>
+                          <p className="text-sm font-medium">Select committee members</p>
+                          <p className="mt-1 text-xs text-muted-foreground">Checked members are included. The selected count will be saved as the committee size.</p>
+                        </div>
+                        <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
+                          <span className="text-muted-foreground">Selected</span><strong>{committeeDraftIds.length}</strong>
+                        </div>
+                      </div>
+                      <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={committeeSearch} onChange={(event) => setCommitteeSearch(event.target.value)} placeholder="Find members by ID or name…" className="pl-9" aria-label="Search committee candidates" /></div>
+                      <div className="max-h-72 overflow-y-auto rounded-xl border bg-card">
+                        {filteredCommitteeCandidates.length ? filteredCommitteeCandidates.map((member) => {
+                          const checked = committeeDraftIds.includes(member.id)
+                          return <label key={member.id} className="flex cursor-pointer items-center gap-3 border-b px-4 py-3 last:border-0 hover:bg-muted/40">
+                            <input type="checkbox" checked={checked} onChange={(event) => setCommitteeDraftIds((previous) => event.target.checked ? [...new Set([...previous, member.id])] : previous.filter((id) => id !== member.id))} className="h-4 w-4 rounded border-input accent-primary" />
+                            <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{member.name}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{member.member_id} · {member.email || member.phone || 'No contact details'}</span></span>
+                            <Badge variant="secondary" className="shrink-0">{member.tucoswa_status || 'Active'}</Badge>
+                          </label>
+                        }) : <p className="p-8 text-center text-sm text-muted-foreground">{affiliateMembers.length ? 'No members match your search.' : 'Add affiliate members before selecting an executive committee.'}</p>}
+                      </div>
+                      <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
+                        <Button type="button" variant="outline" disabled={isSavingCommittee} onClick={() => { setCommitteeDraftIds(executiveCommitteeMemberIds); setIsEditingCommittee(false); setCommitteeSearch('') }}>Cancel</Button>
+                        <Button type="button" disabled={isSavingCommittee} onClick={() => void saveExecutiveCommittee()}>
+                          {isSavingCommittee ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Saving…</> : <><Save className="mr-2 h-4 w-4" />Save committee ({committeeDraftIds.length})</>}
+                        </Button>
+                      </div>
+                    </div>}
+                  </div>
+
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <EditableField
+                      label="Regions represented"
+                      value={membership!.regions}
+                      onSave={(v) => updateMembership('regions', v)}
+                    />
+                    <EditableField
+                      label="Sectors"
+                      value={membership!.sectors}
+                      onSave={(v) => updateMembership('sectors', v)}
+                    />
+                    <EditableField
+                      label="Last congress"
+                      value={membership!.lastCongress}
+                      onSave={(v) => updateMembership('lastCongress', v)}
+                    />
+                    <EditableField
+                      label="Constitution version"
+                      value={membership!.constitutionVersion}
+                      onSave={(v) => updateMembership('constitutionVersion', v)}
+                    />
+                  </div>
+
+                  <div className="rounded-2xl border bg-card p-4 md:p-5">
+                    <h3 className="font-medium">Registered leadership</h3>
+                    {leadership.length ? <div className="mt-3 divide-y">{leadership.map((leader, index) => <div key={`${leader.position}-${index}`} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2 text-sm"><span className="font-medium">{leader.position}</span><span>{leader.name}{leader.email ? ` · ${leader.email}` : ''}{leader.phone ? ` · ${leader.phone}` : ''}</span></div>)}</div> : <p className="mt-2 text-sm text-muted-foreground">No leadership details recorded.</p>}
+                  </div>
+                  {canManage && <p className="rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">Changes are saved to the selected affiliate record.</p>}
+                </section>
               </Panel>
             )}
 
@@ -1968,6 +2435,25 @@ export function AffiliateDashboardPage() {
           </Dialog>
         </div>
       </div>
+      <AddMemberModal open={showAddMember} onOpenChange={setShowAddMember} affiliateId={currentAffiliate?.id} isLoading={memberBusy} onSubmit={(member) => saveAffiliateMembers([member])} />
+      <BulkImportModal open={showBulkImport} onOpenChange={setShowBulkImport} affiliateId={currentAffiliate?.id} isLoading={memberBusy} onSubmit={(members) => saveAffiliateMembers(members)} />
+      <Sheet open={showCommitteeSheet} onOpenChange={setShowCommitteeSheet}>
+        <SheetContent side="bottom" className="mx-auto h-[82vh] max-h-[82vh] w-full max-w-3xl rounded-t-2xl p-0">
+          <SheetHeader className="border-b px-5 py-5 pr-14 md:px-7">
+            <SheetTitle className="text-lg">Executive committee</SheetTitle>
+            <SheetDescription>{committeeMembers.length} selected member{committeeMembers.length === 1 ? '' : 's'} · {currentAffiliate.name}</SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 md:px-7">
+            {committeeMembers.length ? <div className="divide-y overflow-hidden rounded-xl border bg-card">
+              {committeeMembers.map((member, index) => <div key={member.id} className="flex items-center gap-3 p-4">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">{index + 1}</span>
+                <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{member.name}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{member.member_id} · {member.email || member.phone || 'No contact details'}</p></div>
+                <Badge variant="secondary">{member.tucoswa_status || 'Active'}</Badge>
+              </div>)}
+            </div> : <div className="rounded-xl border border-dashed p-10 text-center"><Users className="mx-auto h-8 w-8 text-muted-foreground" /><p className="mt-3 font-medium">No roster members selected</p><p className="mt-1 text-sm text-muted-foreground">Edit the committee and select members from this affiliate’s register.</p></div>}
+          </div>
+        </SheetContent>
+      </Sheet>
     </AffiliateCanManageContext.Provider>
   )
 }
