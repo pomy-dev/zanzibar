@@ -1095,6 +1095,41 @@ export function AffiliateDashboardPage() {
     }
   }
 
+  const uploadGovernanceDocument = async (
+    category: 'Minutes' | 'Constitution',
+    file: File,
+    associatedValue: string,
+  ) => {
+    if (!canManage || !currentAffiliate) return
+    const supabase = getSupabaseBrowserClient()
+    if (!supabase) throw new Error('Supabase is not configured.')
+
+    const uploaded = await uploadAffiliateDocument(supabase, currentAffiliate.id, file)
+    const displayName = category === 'Minutes'
+      ? `Last Congress Minutes${associatedValue ? ` · ${associatedValue}` : ''}`
+      : `Affiliate Constitution${associatedValue ? ` · ${associatedValue}` : ''}`
+
+    const { error } = await supabase
+      .from('affiliate_documents')
+      .update({ name: displayName, category, version: associatedValue || null })
+      .eq('id', uploaded.id)
+
+    if (error) throw error
+
+    setDocuments((previous) => [{
+      id: uploaded.id,
+      name: displayName,
+      type: category,
+      caption: associatedValue,
+      date: uploaded.uploaded_at?.toString() ?? new Date().toISOString(),
+      fileName: file.name,
+      fileType: file.type,
+      fileDataUrl: uploaded.url,
+      archived: false,
+    }, ...previous])
+    toast.success(`${category === 'Minutes' ? 'Congress minutes' : 'Constitution'} uploaded successfully.`)
+  }
+
   const handleMakeQuery = async (caseData: Partial<HelpDeskCase>) => {
     if (!user || !currentAffiliate) {
       toast.error('Your account is not linked to an affiliate.')
@@ -1786,15 +1821,24 @@ export function AffiliateDashboardPage() {
                       value={membership!.sectors}
                       onSave={(v) => updateMembership('sectors', v)}
                     />
-                    <EditableField
+                    <GovernanceDocumentField
                       label="Last congress"
                       value={membership!.lastCongress}
+                      type="date"
                       onSave={(v) => updateMembership('lastCongress', v)}
+                      category="Minutes"
+                      documents={documents}
+                      onUpload={(file, associatedValue) => uploadGovernanceDocument('Minutes', file, associatedValue)}
+                      onPreview={(document) => setPreviewDoc(document)}
                     />
-                    <EditableField
+                    <GovernanceDocumentField
                       label="Constitution version"
                       value={membership!.constitutionVersion}
                       onSave={(v) => updateMembership('constitutionVersion', v)}
+                      category="Constitution"
+                      documents={documents}
+                      onUpload={(file, associatedValue) => uploadGovernanceDocument('Constitution', file, associatedValue)}
+                      onPreview={(document) => setPreviewDoc(document)}
                     />
                   </div>
 
@@ -2017,11 +2061,11 @@ export function AffiliateDashboardPage() {
                 </div>
 
                 {visibleDocuments.length === 0 ? (
-                  <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+                  <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
                     No {documentsView} documents.
                   </p>
                 ) : (
-                  <div className="divide-y rounded-xl border">
+                  <div className="divide-y rounded-xl border bg-card">
                     {visibleDocuments.map((doc) => (
                       <div key={doc.id} className="flex flex-wrap items-center gap-3 p-4">
                         <div className="rounded-lg bg-muted p-2">
@@ -2239,7 +2283,7 @@ export function AffiliateDashboardPage() {
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="doc-type">Type / category *</Label>
-                  <select id="doc-type" required className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={docForm.type} onChange={(e) => setDocForm((f) => ({ ...f, type: e.target.value }))} disabled={modalBusy}>
+                  <select id="doc-type" required className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm font-normal text-foreground" value={docForm.type} onChange={(e) => setDocForm((f) => ({ ...f, type: e.target.value }))} disabled={modalBusy}>
                     <option>Constitution</option>
                     <option>Registration</option>
                     <option>Financial</option>
@@ -2522,7 +2566,7 @@ function Panel({
   return (
     <Card className="rounded-2xl">
       <CardHeader>
-        <CardTitle>{title}</CardTitle>
+                      <CardTitle>{title}</CardTitle>
         <p className="text-sm text-muted-foreground">{intro}</p>
       </CardHeader>
       <CardContent className="space-y-5">{children}</CardContent>
@@ -2609,3 +2653,122 @@ function WorkspaceFilePicker({
     </div>
   )
 }
+
+function GovernanceDocumentField({
+  label,
+  value,
+  type = 'text',
+  onSave,
+  category,
+  documents,
+  onUpload,
+  onPreview,
+}: {
+  label: string
+  value: string
+  type?: 'text' | 'date'
+  onSave: (next: string) => void | Promise<void>
+  category: 'Minutes' | 'Constitution'
+  documents: DocumentItem[]
+  onUpload: (file: File, associatedValue: string) => Promise<void>
+  onPreview: (document: DocumentItem) => void
+}) {
+  const canManage = useContext(AffiliateCanManageContext)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(value)
+  const [file, setFile] = useState<File | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  const associatedDocuments = documents.filter((document) =>
+    document.type === category && document.caption.trim() === value.trim() && !document.archived,
+  )
+
+  const cancel = () => {
+    setDraft(value)
+    setFile(null)
+    setEditing(false)
+  }
+
+  const save = async () => {
+    setSaving(true)
+    try {
+      const nextValue = draft.trim()
+      await onSave(nextValue)
+      if (file) await onUpload(file, nextValue)
+      setFile(null)
+      setEditing(false)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to save this record.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="rounded-xl border bg-card p-4">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+        {canManage && !editing && (
+          <Button type="button" variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs" onClick={() => { setDraft(value); setEditing(true) }}>
+            <Pencil className="h-3.5 w-3.5" />Edit
+          </Button>
+        )}
+      </div>
+
+      {editing ? (
+        <div className="space-y-3">
+          <Input
+            type={type}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            disabled={saving}
+            placeholder={category === 'Minutes' ? 'Select the last congress date' : 'Enter the constitution version'}
+          />
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".pdf,.doc,.docx,image/*,application/pdf"
+            className="sr-only"
+            disabled={saving}
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => inputRef.current?.click()}>
+              <Upload className="mr-1.5 h-3.5 w-3.5" />
+              {file ? 'Replace file' : `Upload ${category === 'Minutes' ? 'minutes' : 'constitution'}`}
+            </Button>
+            {file && <span className="max-w-[220px] truncate text-xs text-muted-foreground">{file.name}</span>}
+          </div>
+          <div className="flex justify-end gap-2 border-t pt-4">
+            <Button type="button" variant="outline" size="sm" disabled={saving} onClick={cancel}><X className="mr-1 h-3.5 w-3.5" />Cancel</Button>
+            <Button type="button" size="sm" disabled={saving} onClick={() => void save()}>
+              {saving ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Check className="mr-1 h-3.5 w-3.5" />}
+              Save
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <p className="text-sm font-medium">{value || <span className="font-normal text-muted-foreground">Not set</span>}</p>
+      )}
+
+      {associatedDocuments.length > 0 && (
+        <div className="mt-3 space-y-2 border-t pt-3">
+          {associatedDocuments.map((document) => (
+            <button
+              key={document.id}
+              type="button"
+              onClick={() => onPreview(document)}
+              className="flex w-full items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-left text-xs hover:bg-muted"
+            >
+              <FileText className="h-3.5 w-3.5 shrink-0 text-primary" />
+              <span className="min-w-0 flex-1 truncate font-medium">{document.name}</span>
+              {document.fileDataUrl && <Download className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+

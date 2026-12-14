@@ -206,6 +206,7 @@ export async function uploadAffiliateDocument(
   affiliateId: string,
   file: File
 ): Promise<AffiliateDocument> {
+  // Keep this bucket aligned with the affiliate document storage policies.
   const bucket = "affiliate-files";
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
   const path = `${affiliateId}/${crypto.randomUUID()}-${safeName}`;
@@ -251,10 +252,10 @@ export async function deleteAffiliateDocument(
   id: string
 ) {
   const document = await getAffiliateDocumentById(supabase, id);
-  const publicPrefix = '/storage/v1/object/public/affiliate-files/';
+  const publicPrefix = '/storage/v1/object/public/affiliate-documents/';
   if (document.url?.includes(publicPrefix)) {
     const path = decodeURIComponent(document.url.split(publicPrefix)[1].split('?')[0]);
-    const { error } = await supabase.storage.from('affiliate-files').remove([path]);
+    const { error } = await supabase.storage.from('affiliate-documents').remove([path]);
     if (error) throw error;
   }
   await deleteRow(supabase, DOCUMENTS, id);
