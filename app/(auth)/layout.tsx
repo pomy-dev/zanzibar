@@ -24,7 +24,7 @@ export default function AuthLayout({
       return
     }
     const roleName = user?.role.toLowerCase().replaceAll('_', ' ').trim()
-    if (!isLoading && isAuthenticated && roleName === 'affiliate secretary' && pathname !== '/affiliate') {
+    if (!isLoading && isAuthenticated && roleName === 'affiliate secretary' && pathname !== '/affiliate' && !pathname.startsWith('/affiliate/members/')) {
       router.replace('/affiliate')
     }
     if (!isLoading && isAuthenticated && roleName === 'secretary general' && pathname === '/affiliate') {

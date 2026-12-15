@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -15,6 +16,7 @@ import {
   FilePenLine, Archive, ArchiveRestore, Loader2, Search, CreditCard, FileText, Link2, Bell, BarChart3,
   CheckCircle2, XCircle, ArrowRightLeft, IdCard, Award, ShieldCheck, ReceiptCent
 } from 'lucide-react'
+import { printMemberCard } from '@/lib/constants'
 import { BulkImportModal } from '@/components/modals/bulk-import-modal'
 import { AddMemberModal } from '@/components/modals/add-member-modal'
 import { RegisterAffiliateModal, AffiliateDraft } from '@/components/modals/register-affiliate-modal'
@@ -52,11 +54,13 @@ export default function MembersPage() {
   const router = useRouter()
   const { user } = useAuth()
   const isSecretaryGeneral = user?.role.toLowerCase().replaceAll('_', ' ').trim() === 'secretary general'
+  const isAffiliateSecretary = user?.role.toLowerCase().replaceAll('_', ' ').trim() === 'affiliate secretary'
   const { ip } = useUserIP()
   const [users, setUsers] = useState<AppUser[]>([])
   const [view, setView] = useState<'affiliates' | 'workers'>('affiliates')
   const [affiliates, setAffiliates] = useState<Affiliate[]>([])
   const [members, setMembers] = useState<Member[]>([])
+  const [registeredMemberCounts, setRegisteredMemberCounts] = useState<Record<string, number>>({})
   const [selectedAffiliate, setSelectedAffiliate] = useState<Affiliate | null>(null)
   const [selectedMember, setSelectedMember] = useState<Member | null>(null)
   const [affiliateAction, setAffiliateAction] = useState<AffiliateAction | null>(null)
@@ -170,9 +174,13 @@ export default function MembersPage() {
       }))
       if (cancelled) return
       setAffiliates(loadedAffiliates as Affiliate[])
+      setRegisteredMemberCounts(memberRows.reduce<Record<string, number>>((counts, member) => {
+        if (member.affiliate_id) counts[member.affiliate_id] = (counts[member.affiliate_id] ?? 0) + 1
+        return counts
+      }, {}))
       setMembers(memberRows.filter(member => isSecretaryGeneral || member.branch_id === user?.branchId).map((member: any) => ({ ...member, dob: member.date_of_birth ?? '', jobCategory: member.job_category, subscriptionStatus: member.subscription_status, tucoswaStatus: member.tucoswa_status })) as Member[])
       setStatusRequests(statusRows.map((row: any) => ({ ...row, affiliateId: row.affiliate_id, affiliateName: affiliateRows.find(a => a.id === row.affiliate_id)?.acronym, currentStatus: affiliateRows.find(a => a.id === row.affiliate_id)?.status, requestedStatus: row.requested_status, requestedBy: row.requested_by })))
-      setTransferRequests(transferRows.map((row: any) => ({ ...row, memberId: row.member_id, memberName: memberRows.find(m => m.id === row.member_id)?.name, fromAffiliateId: row.from_affiliate_id, toAffiliateId: row.to_affiliate_id })))
+      setTransferRequests(transferRows.map((row: any) => ({ ...row, memberId: row.member_id, memberName: memberRows.find(m => m.id === row.member_id)?.name, fromAffiliateId: row.from_affiliate_id, toAffiliateId: row.to_affiliate_id, requestedBy: row.requested_by, requestedAt: row.requested_at })))
     } catch (error) { console.error('Unable to load members and affiliates:', error) }
     finally { if (!cancelled) setIsLoading(false) }
   }
@@ -214,7 +222,7 @@ export default function MembersPage() {
   const pagedMembers = filteredMembers.slice((currentPage - 1) * perPage, currentPage * perPage)
   const totalPages = Math.ceil((view === 'affiliates' ? filteredAffiliates.length : filteredMembers.length) / perPage)
   const activeAffiliates = affiliates.filter(affiliate => affiliate.active)
-  const totalMembers = activeAffiliates.reduce((total, affiliate) => total + affiliate.declared_membership, 0)
+  const totalMembers = activeAffiliates.reduce((total, affiliate) => total + (registeredMemberCounts[affiliate.id] ?? 0), 0)
   const goodStanding = activeAffiliates.filter(affiliate => affiliate.financial_standing === 'Good standing').length
 
   const supabase = () => {
@@ -496,6 +504,7 @@ export default function MembersPage() {
   }
 
   const decideTransfer = async (request: any, decision: 'Approved' | 'Rejected') => {
+    if (!isSecretaryGeneral) return
     try {
       const client = supabase()
       if (decision === 'Approved') {
@@ -504,6 +513,10 @@ export default function MembersPage() {
       } else await rejectMemberTransfer(client, request.id, user?.name || 'ZATUC office')
       setTransferRequests(previous => previous.filter(item => item.id !== request.id))
       const freshMembers = await getAllMembers(client)
+      setRegisteredMemberCounts(freshMembers.reduce<Record<string, number>>((counts, member) => {
+        if (member.affiliate_id) counts[member.affiliate_id] = (counts[member.affiliate_id] ?? 0) + 1
+        return counts
+      }, {}))
       persistMembers(freshMembers)
     } catch (error) { alert(error instanceof Error ? error.message : 'Unable to process transfer.') }
   }
@@ -575,9 +588,9 @@ export default function MembersPage() {
           <Button variant="outline" onClick={() => window.print()} className="gap-2">
             <Printer className="h-4 w-4" />Print
           </Button>
-          <Button variant={statusRequests.length + transferRequests.length ? 'default' : 'outline'} onClick={() => setShowApprovals(true)} className="gap-2">
+          {isSecretaryGeneral && <Button variant={statusRequests.length + transferRequests.length ? 'default' : 'outline'} onClick={() => setShowApprovals(true)} className="gap-2">
             <ShieldCheck className="h-4 w-4" />Request ({statusRequests.length + transferRequests.length})
-          </Button>
+          </Button>}
           {view === 'workers' ? <>
             <Button variant="outline" onClick={() => setShowBulkImport(true)} className="gap-2">
               <Upload className="h-4 w-4" />Bulk import
@@ -602,7 +615,7 @@ export default function MembersPage() {
         </Card>
         <Card>
           <CardContent className="pt-5">
-            <p className="text-sm text-muted-foreground">Declared membership</p>
+            <p className="text-sm text-muted-foreground">Consolidated Membership</p>
             <p className="mt-1 text-3xl font-bold text-primary">{totalMembers.toLocaleString()}</p>
           </CardContent>
         </Card>
@@ -679,7 +692,7 @@ export default function MembersPage() {
               <TableRow>
                 <TableHead>Affiliate</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Membership</TableHead>
+                <TableHead>Registered members</TableHead>
                 <TableHead>Financial</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
@@ -700,7 +713,7 @@ export default function MembersPage() {
 
                   <TableCell>
                     <div className="font-medium">
-                      {affiliate.declared_membership.toLocaleString()}
+                      {(registeredMemberCounts[affiliate.id] ?? 0).toLocaleString()}
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {affiliate.paid_up_membership.toLocaleString()} paid-up · {affiliate.shop_stewards} stewards
@@ -775,7 +788,7 @@ export default function MembersPage() {
                   <TableHead>Affiliate</TableHead>
                   <TableHead>Workplace / job</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
+                  <TableHead className="text-right">{isAffiliateSecretary ? 'Actions' : ''}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -785,7 +798,7 @@ export default function MembersPage() {
                     <TableRow key={member.id}>
                       <TableCell className="font-medium">{member.member_id?.toUpperCase()}</TableCell>
                       <TableCell>
-                        <div>{member.name}</div>
+                        <Link href={`/affiliate/members/${member.id}`} className="font-medium text-primary underline-offset-4 hover:underline">{member.name}</Link>
                         <div className="text-xs text-muted-foreground">{member.phone}</div>
                       </TableCell>
                       <TableCell>{affiliate?.acronym || 'Unlinked'}</TableCell>
@@ -798,11 +811,12 @@ export default function MembersPage() {
                         <div className="text-xs text-muted-foreground">{member.subscription_status || 'Subscription not recorded'}</div>
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex justify-end gap-1">
+                        {isAffiliateSecretary && <div className="flex justify-end gap-1">
                           <Button variant="ghost" size="sm" title="Update worker" onClick={() => setSelectedMember(member)}>
                             <FilePenLine className="h-4 w-4" />
                           </Button>
-                          <Button variant="ghost" size="sm" title="Membership card" onClick={() => credential(member, 'card')}>
+                          {/* <Button variant="ghost" size="sm" title="Membership card" onClick={() => credential(member, 'card')}> */}
+                          <Button variant="ghost" size="sm" title="Membership card" onClick={() => printMemberCard(member, affiliate)}>
                             <IdCard className="h-4 w-4" />
                           </Button>
                           <Button variant="ghost" size="sm" title="Mark resigned / deceased / transferred"
@@ -818,7 +832,7 @@ export default function MembersPage() {
                             className="text-destructive">
                             <Trash2 className="h-4 w-4" />
                           </Button>
-                        </div>
+                        </div>}
                       </TableCell>
                     </TableRow>
                   )
@@ -965,7 +979,7 @@ export default function MembersPage() {
                 </div>
               </section>}
 
-            {transferRequests.length > 0 && <section>
+            {isSecretaryGeneral && transferRequests.length > 0 && <section>
               <h3 className="font-semibold">Worker transfer requests</h3>
               <div className="mt-2 space-y-2">
                 {transferRequests.map(request =>
@@ -973,7 +987,7 @@ export default function MembersPage() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="font-medium">{request.memberName} · {affiliates.find(item => item.id === request.fromAffiliateId)?.acronym || 'Unlinked'} <ArrowRightLeft className="mx-1 inline h-3 w-3" /> {affiliates.find(item => item.id === request.toAffiliateId)?.acronym || request.toAffiliateId}</p>
-                        <p className="text-sm text-muted-foreground">{request.reason} · requested by {request.requestedBy}</p>
+                        <p className="text-sm text-muted-foreground">{request.reason} · requested by {request.requestedBy || 'Affiliate Secretary'}{request.requestedAt ? ` · ${new Date(request.requestedAt).toLocaleDateString()}` : ''}</p>
                       </div>
                       <div className="flex gap-2">
                         <Button size="sm" onClick={() => decideTransfer(request, 'Approved')}>Approve</Button>

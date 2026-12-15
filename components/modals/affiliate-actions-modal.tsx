@@ -720,8 +720,7 @@ export function AffiliateActionsModal({
                 <option>Gender and sector breakdown</option>
               </select>
               <p className="text-sm text-muted-foreground">
-                A downloadable report will be generated from the current affiliate and local-storage
-                records.
+                A downloadable report will be generated from the current affiliate records.
               </p>
             </div>
           )}

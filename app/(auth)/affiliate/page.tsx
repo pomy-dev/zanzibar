@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { AddMemberModal } from '@/components/modals/add-member-modal'
 import { BulkImportModal } from '@/components/modals/bulk-import-modal'
+import { printMemberCard, escapeHtml } from '@/lib/constants'
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
@@ -128,12 +129,9 @@ type DocumentItem = {
 type SupportCase = { id: string; title: string; status: string; updated: string }
 
 const AffiliateCanManageContext = createContext(false)
+const MEMBER_PAGE_SIZE = 15
 
 const money = (amount: number) => `E${amount.toLocaleString('en-SZ')}`
-
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-}[character] ?? character))
 
 function downloadBlob(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob)
@@ -157,6 +155,8 @@ function sortDocsByDateDesc(items: DocumentItem[]) {
     return tb - ta
   })
 }
+
+
 
 /** Inline edit: display → input when Edit is clicked */
 function EditableField({
@@ -326,6 +326,7 @@ export function AffiliateDashboardPage() {
   const [statusHistory, setStatusHistory] = useState<any[]>([])
   const [membership, setMembership] = useState<MembershipData>()
   const [affiliateMembers, setAffiliateMembers] = useState<Member[]>([])
+  const [lastSubscriptionByMember, setLastSubscriptionByMember] = useState<Record<string, string>>({})
   const [executiveCommitteeMemberIds, setExecutiveCommitteeMemberIds] = useState<string[]>([])
   const [committeeDraftIds, setCommitteeDraftIds] = useState<string[]>([])
   const [isEditingCommittee, setIsEditingCommittee] = useState(false)
@@ -335,6 +336,7 @@ export function AffiliateDashboardPage() {
   const [memberSearch, setMemberSearch] = useState('')
   const [memberStatusFilter, setMemberStatusFilter] = useState<'all' | 'active' | 'inactive'>('all')
   const [subscriptionFilter, setSubscriptionFilter] = useState<'all' | 'Paid' | 'Pending' | 'In arrears'>('all')
+  const [memberPage, setMemberPage] = useState(1)
   const [joinDateFrom, setJoinDateFrom] = useState('')
   const [joinDateTo, setJoinDateTo] = useState('')
   const [memberActionId, setMemberActionId] = useState<string | null>(null)
@@ -418,7 +420,7 @@ export function AffiliateDashboardPage() {
 
       const [{ data: affiliateRow, error: affiliateError },
         loadedCases, loadedDocuments, loadedPayments, loadedLeadership,
-        loadedStatusHistory, projectsResult, eventsResult, membersResult] = await Promise.all([
+        loadedStatusHistory, projectsResult, eventsResult, membersResult, memberSubscriptionsResult] = await Promise.all([
           supabase
             .from('affiliates')
             .select('*')
@@ -431,11 +433,13 @@ export function AffiliateDashboardPage() {
           supabase.from('projects').select('*').eq('affiliate_id', targetAffiliateId).order('created_at', { ascending: false }),
           supabase.from('events').select('*').eq('affiliate_id', targetAffiliateId).order('event_date', { ascending: true }),
           supabase.from('members').select('*').eq('affiliate_id', targetAffiliateId).order('created_at', { ascending: false }),
+          supabase.from('financial_records').select('member_id, transaction_date').eq('source', 'subscription').not('member_id', 'is', null).order('transaction_date', { ascending: false }),
         ])
       if (affiliateError) throw affiliateError
       if (projectsResult.error) throw projectsResult.error
       if (eventsResult.error) throw eventsResult.error
       if (membersResult.error) throw membersResult.error
+      if (memberSubscriptionsResult.error) throw memberSubscriptionsResult.error
       if (cancelled) return
 
       const contact = affiliateRow.correspondence_contact ?? {}
@@ -502,6 +506,13 @@ export function AffiliateDashboardPage() {
         .filter((member: any) => member.affiliate_id === affiliateRow.id)
         .map((member: any) => ({ ...member, dob: member.date_of_birth ?? '', join_date: member.join_date }))
       setAffiliateMembers(membersForAffiliate)
+      const lastSubscriptionDates: Record<string, string> = {}
+      for (const record of memberSubscriptionsResult.data ?? []) {
+        if (record.member_id && !lastSubscriptionDates[record.member_id]) {
+          lastSubscriptionDates[record.member_id] = record.transaction_date
+        }
+      }
+      setLastSubscriptionByMember(lastSubscriptionDates)
 
       setCases(loadedCases
         ?.filter((item) => item.affiliate_id === targetAffiliateId)
@@ -569,6 +580,25 @@ export function AffiliateDashboardPage() {
       return matchesStatus && matchesSubscription && matchesJoinDate && matchesQuery
     })
   }, [affiliateMembers, memberSearch, memberStatusFilter, subscriptionFilter, joinDateFrom, joinDateTo])
+
+  const memberPageCount = Math.max(1, Math.ceil(filteredAffiliateMembers.length / MEMBER_PAGE_SIZE))
+  const currentMemberPage = Math.min(memberPage, memberPageCount)
+  const pagedAffiliateMembers = filteredAffiliateMembers.slice(
+    (currentMemberPage - 1) * MEMBER_PAGE_SIZE,
+    currentMemberPage * MEMBER_PAGE_SIZE,
+  )
+  const firstVisibleMember = filteredAffiliateMembers.length
+    ? (currentMemberPage - 1) * MEMBER_PAGE_SIZE + 1
+    : 0
+  const lastVisibleMember = Math.min(currentMemberPage * MEMBER_PAGE_SIZE, filteredAffiliateMembers.length)
+
+  useEffect(() => {
+    setMemberPage(1)
+  }, [memberSearch, memberStatusFilter, subscriptionFilter, joinDateFrom, joinDateTo])
+
+  useEffect(() => {
+    setMemberPage((page) => Math.min(page, memberPageCount))
+  }, [memberPageCount])
 
   const committeeMembers = useMemo(
     () => affiliateMembers.filter((member) => executiveCommitteeMemberIds.includes(member.id)),
@@ -675,24 +705,6 @@ export function AffiliateDashboardPage() {
     }
     if (!member.phone) { toast.error('This member does not have a phone number.'); return }
     window.location.assign(`sms:${encodeURIComponent(member.phone)}?body=${encodeURIComponent(message)}`)
-  }
-
-  const printMemberCard = (member: Member) => {
-    const cardWindow = window.open('', '_blank', 'width=900,height=650')
-    if (!cardWindow) { toast.error('Allow pop-ups to generate the membership card.'); return }
-    const joined = member.join_date ? new Date(member.join_date).toLocaleDateString() : 'Not recorded'
-    const name = escapeHtml(member.name)
-    const memberId = escapeHtml(member.member_id || '—')
-    const affiliateName = escapeHtml(affiliate?.name || 'ZATUC Affiliate')
-    const affiliateCode = escapeHtml(affiliate?.acronym || '')
-    const status = escapeHtml(member.tucoswa_status || 'Active')
-    cardWindow.opener = null
-    cardWindow.document.open()
-    cardWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Membership card · ${memberId}</title><style>
-      *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#eef2f4;font-family:Arial,sans-serif;color:#10221d}.card{width:3.375in;height:2.125in;padding:22px;border-radius:18px;background:linear-gradient(135deg,#071d25,#123d36 72%,#116449);color:#fff;box-shadow:0 20px 60px #10221d30;position:relative;overflow:hidden}.card:after{content:"";position:absolute;width:190px;height:190px;border:1px solid #ffffff20;border-radius:50%;right:-48px;top:-74px;box-shadow:0 0 0 22px #ffffff08,0 0 0 44px #ffffff06}.brand{font-size:10px;letter-spacing:2px;text-transform:uppercase;color:#b5ecd6}.name{font-size:22px;font-weight:700;margin:26px 0 5px;max-width:90%;overflow-wrap:anywhere}.id{font-family:monospace;font-size:12px;letter-spacing:1px;color:#d9f5e7}.bottom{position:absolute;left:22px;right:22px;bottom:18px;display:flex;justify-content:space-between;align-items:end;gap:12px}.label{font-size:8px;letter-spacing:1.2px;text-transform:uppercase;color:#b3cbc2}.value{margin-top:4px;font-size:10px;font-weight:600}.status{border:1px solid #ffffff40;border-radius:99px;padding:6px 9px;font-size:9px;text-transform:uppercase;white-space:nowrap}.print{position:fixed;top:20px;right:20px;padding:10px 16px;border:0;border-radius:8px;background:#0f766e;color:#fff;font-weight:700;cursor:pointer}@media print{body{min-height:0;background:#fff}.card{box-shadow:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}.print{display:none}}
-      </style></head><body><main class="card"><div class="brand">ZATUC · ${affiliateCode}</div><div class="name">${name}</div><div class="id">${memberId}</div><div class="bottom"><div><div class="label">Affiliate</div><div class="value">${affiliateName}</div><div class="label" style="margin-top:8px">Member since · ${escapeHtml(joined)}</div></div><div class="status">${status}</div></div></main><button class="print" onclick="window.print()">Print / Save as PDF</button></body></html>`)
-    cardWindow.document.close()
-    cardWindow.focus()
   }
 
   const getMemberExportRows = () => filteredAffiliateMembers.map((member) => ({
@@ -1322,6 +1334,30 @@ export function AffiliateDashboardPage() {
                     />
                   </div>
 
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <EditableField
+                      label="Postal address"
+                      value={extraDetails.postalAddress}
+                      onSave={(v) => updateExtraDetail('postalAddress', v)}
+                      className="border-white/10 bg-transparent p-0 shadow-none"
+                      displayClassName="text-white/90"
+                    />
+                    <EditableField
+                      label="Website"
+                      value={extraDetails.website}
+                      onSave={(v) => updateExtraDetail('website', v)}
+                      className="border-white/10 bg-transparent p-0 shadow-none"
+                      displayClassName="text-white/90"
+                    />
+                    <EditableField
+                      label="Social media"
+                      value={extraDetails.socialMedia}
+                      onSave={(v) => updateExtraDetail('socialMedia', v)}
+                      className="border-white/10 bg-transparent p-0 shadow-none"
+                      displayClassName="text-white/90"
+                    />
+                  </div>
+
                   <div className="flex flex-wrap gap-2">
                     <Badge className="border-emerald-300/30 bg-emerald-300/15 text-emerald-100 hover:bg-emerald-300/15">
                       <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
@@ -1393,10 +1429,10 @@ export function AffiliateDashboardPage() {
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                   <Metric
                     icon={Users}
-                    label="Declared members"
-                    value={membership!.declared.toLocaleString()}
-                    helper={`${membership?.paid.toLocaleString()} paid-up`}
-                    detail={`${paidUpPct}% paid-up`}
+                    label="Registered members"
+                    value={affiliateMembers.length.toLocaleString()}
+                    helper={`${activeSubscribed.toLocaleString()} active subscriptions`}
+                    detail={`${activeSubscriptionPct}% of register`}
                   />
                   <Metric
                     icon={Banknote}
@@ -1439,7 +1475,7 @@ export function AffiliateDashboardPage() {
                         <div className="mb-2 flex justify-between text-sm">
                           <span className="text-muted-foreground">Paid-up membership</span>
                           <span className="font-medium">
-                            {membership?.paid.toLocaleString()} / {membership?.declared.toLocaleString()}
+                            {membership?.paid.toLocaleString()} / {affiliateMembers.length.toLocaleString()}
                           </span>
                         </div>
                         <div className="h-2.5 overflow-hidden rounded-full bg-muted">
@@ -1452,11 +1488,11 @@ export function AffiliateDashboardPage() {
                           {gap.toLocaleString()} members still need to be included in the paid-up return.
                         </p>
                       </div>
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                         <MiniStat label="Women" value={memberGenderCounts.women.toLocaleString()} />
                         <MiniStat label="Men" value={memberGenderCounts.men.toLocaleString()} />
                         <MiniStat label="Other" value={memberGenderCounts.other.toLocaleString()} />
-                        <MiniStat label="Shop stewards" value={String(membership!.stewards)} />
+                        {/* <MiniStat label="Shop stewards" value={String(membership!.stewards)} /> */}
                       </div>
                     </CardContent>
                   </Card>
@@ -1684,7 +1720,7 @@ export function AffiliateDashboardPage() {
                         </label>
                       </div>
                       <div className="flex flex-col justify-between gap-3 border-t pt-3 sm:flex-row sm:items-center">
-                        <p className="text-xs text-muted-foreground">Showing <span className="font-semibold text-foreground">{filteredAffiliateMembers.length}</span> of {affiliateMembers.length} member records</p>
+                        <p className="text-xs text-muted-foreground">Showing <span className="font-semibold text-foreground">{firstVisibleMember}–{lastVisibleMember}</span> of {filteredAffiliateMembers.length} matching · {affiliateMembers.length} total</p>
                         <div className="flex flex-wrap gap-2" aria-label="Export filtered member list">
                           <Button type="button" size="sm" variant="outline" onClick={() => void exportMemberList('excel')}><FileSpreadsheet className="mr-1.5 h-4 w-4 text-emerald-700" />Excel</Button>
                           <Button type="button" size="sm" variant="outline" onClick={() => void exportMemberList('csv')}><Download className="mr-1.5 h-4 w-4" />CSV</Button>
@@ -1697,24 +1733,27 @@ export function AffiliateDashboardPage() {
 
                   <div className="overflow-hidden rounded-xl border bg-card">
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[920px] text-left text-sm">
+                      <table className="w-full min-w-[1080px] text-left text-sm">
                         <thead className="border-b bg-muted/50 text-xs uppercase tracking-wide text-muted-foreground">
                           <tr>
                             <th className="px-4 py-3 font-semibold">Member ID</th>
                             <th className="px-4 py-3 font-semibold">Full Name</th>
                             <th className="px-4 py-3 font-semibold">Status</th>
                             <th className="px-4 py-3 font-semibold">Subscription Status</th>
-                            <th className="px-4 py-3 font-semibold">Join Date</th><th className="px-4 py-3 text-right font-semibold">Actions</th></tr>
+                            <th className="px-4 py-3 font-semibold">Last Subscription Date</th>
+                            <th className="px-4 py-3 font-semibold">Join Date</th>
+                            <th className="px-4 py-3 text-right font-semibold">Actions</th></tr>
                         </thead>
                         <tbody className="divide-y">
-                          {filteredAffiliateMembers.map((member) => {
+                          {pagedAffiliateMembers.map((member) => {
                             const isActive = (member.tucoswa_status ?? 'Active') === 'Active'
                             const busy = memberActionId === member.id
                             return <tr key={member.id} className="transition-colors hover:bg-muted/30">
                               <td className="px-4 py-3.5"><span className="rounded-md bg-muted px-2 py-1 font-mono text-xs font-semibold">{member.member_id || '—'}</span></td>
-                              <td className="px-4 py-3.5"><div className="font-medium">{member.name || 'Unnamed member'}</div><div className="mt-0.5 text-xs text-muted-foreground">{member.email || member.phone || 'No contact details'}</div></td>
+                              <td className="px-4 py-3.5"><Link href={`/affiliate/members/${member.id}`} className="font-medium text-primary underline-offset-4 hover:underline">{member.name || 'Unnamed member'}</Link><div className="mt-0.5 text-xs text-muted-foreground">{member.email || member.phone || 'No contact details'}</div></td>
                               <td className="px-4 py-3.5"><Badge variant={isActive ? 'default' : 'secondary'} className={isActive ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-100' : ''}><span className={`mr-1.5 h-1.5 w-1.5 rounded-full ${isActive ? 'bg-emerald-600' : 'bg-slate-400'}`} />{member.tucoswa_status || 'Active'}</Badge></td>
                               <td className="px-4 py-3.5"><Badge variant="outline" className={member.subscription_status === 'Paid' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : member.subscription_status === 'In arrears' ? 'border-amber-200 bg-amber-50 text-amber-800' : ''}>{member.subscription_status || 'Pending'}</Badge></td>
+                              <td className="px-4 py-3.5 text-muted-foreground">{lastSubscriptionByMember[member.id] ? new Date(`${lastSubscriptionByMember[member.id]}T00:00:00`).toLocaleDateString() : '—'}</td>
                               <td className="px-4 py-3.5 text-muted-foreground">{member.join_date && !Number.isNaN(new Date(member.join_date).getTime()) ? new Date(member.join_date).toLocaleDateString() : '—'}</td>
                               <td className="px-4 py-3.5 text-right">
                                 <DropdownMenu>
@@ -1729,7 +1768,7 @@ export function AffiliateDashboardPage() {
                                       </DropdownMenuItem>
                                       <DropdownMenuItem onClick={() => messageMember(member, 'email')}><Mail />Send email</DropdownMenuItem>
                                       <DropdownMenuItem onClick={() => messageMember(member, 'sms')}><Smartphone />Send SMS</DropdownMenuItem>
-                                      <DropdownMenuItem onClick={() => printMemberCard(member)}><IdCard />Get card</DropdownMenuItem>
+                                      <DropdownMenuItem onClick={() => printMemberCard(member, affiliate)}><IdCard />Get card</DropdownMenuItem>
                                     </DropdownMenuGroup>
                                     {canManage && <><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" disabled={busy} onClick={() => void removeAffiliateMember(member)}><Trash2 />Remove</DropdownMenuItem></>}
                                   </DropdownMenuContent>
@@ -1737,10 +1776,37 @@ export function AffiliateDashboardPage() {
                               </td>
                             </tr>
                           })}
-                          {filteredAffiliateMembers.length === 0 && <tr><td colSpan={6} className="px-6 py-14 text-center"><div className="mx-auto flex max-w-sm flex-col items-center"><div className="rounded-full bg-muted p-3"><Users className="h-5 w-5 text-muted-foreground" /></div><p className="mt-3 font-medium">{affiliateMembers.length ? 'No matching members' : 'No members in this register yet'}</p><p className="mt-1 text-sm text-muted-foreground">{affiliateMembers.length ? 'Try another search or status filter.' : 'Add a member or import your affiliate list to get started.'}</p>{canManage && !affiliateMembers.length && <Button className="mt-4" onClick={() => setShowAddMember(true)}><Plus className="mr-2 h-4 w-4" />Add first member</Button>}</div></td></tr>}
+                          {filteredAffiliateMembers.length === 0 && <tr>
+                            <td colSpan={6} className="px-6 py-14 text-center">
+                              <div className="mx-auto flex max-w-sm flex-col items-center">
+                                <div className="rounded-full bg-muted p-3"><Users className="h-5 w-5 text-muted-foreground" /></div>
+                                <p className="mt-3 font-medium">{affiliateMembers.length ? 'No matching members' : 'No members in this register yet'}</p>
+                                <p className="mt-1 text-sm text-muted-foreground">{affiliateMembers.length ? 'Try another search or status filter.' : 'Add a member or import your affiliate list to get started.'}</p>
+                                {canManage && !affiliateMembers.length && <Button className="mt-4" onClick={() => setShowAddMember(true)}><Plus className="mr-2 h-4 w-4" />Add first member</Button>}</div>
+                            </td>
+                          </tr>}
                         </tbody>
                       </table>
                     </div>
+                    {filteredAffiliateMembers.length > MEMBER_PAGE_SIZE && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3">
+                        <p className="text-xs text-muted-foreground">Page {currentMemberPage} of {memberPageCount} · 15 records per page</p>
+                        <div className="flex flex-wrap gap-2">
+                          <Button type="button" size="sm" variant="outline" disabled={currentMemberPage === 1} onClick={() => setMemberPage(1)}>
+                            First 15
+                          </Button>
+                          <Button type="button" size="sm" variant="outline" disabled={currentMemberPage === 1} onClick={() => setMemberPage((page) => Math.max(1, page - 1))}>
+                            Previous
+                          </Button>
+                          <Button type="button" size="sm" variant="outline" disabled={currentMemberPage === memberPageCount} onClick={() => setMemberPage((page) => Math.min(memberPageCount, page + 1))}>
+                            Next
+                          </Button>
+                          <Button type="button" size="sm" variant="outline" disabled={currentMemberPage === memberPageCount} onClick={() => setMemberPage(memberPageCount)}>
+                            Last 15
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </section>
 
@@ -1749,7 +1815,7 @@ export function AffiliateDashboardPage() {
                     <div className="rounded-xl bg-primary/10 p-2.5 text-primary"><ShieldCheck className="h-5 w-5" /></div>
                     <div><h3 className="text-lg font-semibold tracking-tight">Affiliate return & leadership</h3><p className="mt-1 text-sm text-muted-foreground">Maintain this affiliate’s declared figures, executive committee, and governance details.</p></div>
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {/* <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     <EditableNumberField
                       label="Declared members"
                       value={membership!.declared}
@@ -1760,7 +1826,7 @@ export function AffiliateDashboardPage() {
                       value={membership!.stewards}
                       onSave={(v) => updateMembership('stewards', v)}
                     />
-                  </div>
+                  </div> */}
 
                   <div className="overflow-hidden rounded-2xl border bg-card shadow-sm">
                     <div className="flex flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center md:p-5">
@@ -2566,7 +2632,7 @@ function Panel({
   return (
     <Card className="rounded-2xl">
       <CardHeader>
-                      <CardTitle>{title}</CardTitle>
+        <CardTitle>{title}</CardTitle>
         <p className="text-sm text-muted-foreground">{intro}</p>
       </CardHeader>
       <CardContent className="space-y-5">{children}</CardContent>

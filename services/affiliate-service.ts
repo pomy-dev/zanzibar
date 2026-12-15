@@ -532,10 +532,6 @@ export async function approveMemberTransfer(
     supabase, request.member_id
   );
 
-  if (!member.email) {
-    throw new Error("The member does not have an email address.");
-  }
-
   // 3. Save original member details for rollback
   const previousDetails = {
     branch_id: member.branch_id,
@@ -588,8 +584,8 @@ export async function approveMemberTransfer(
   }
 
   // 6. Send notification email AFTER transfer approval
-  const { data: emailData, error: emailError } =
-    await supabase.functions.invoke(
+  const { data: emailData, error: emailError } = member.email
+    ? await supabase.functions.invoke(
       "send-member-transfer-email",
       {
         body: {
@@ -597,7 +593,8 @@ export async function approveMemberTransfer(
           ...emailDetails
         }
       }
-    );
+    )
+    : { data: null, error: null };
 
   return {
     success: true,
@@ -607,11 +604,13 @@ export async function approveMemberTransfer(
       status: "Approved"
     },
     emailSent: !emailError && emailData?.success === true,
-    emailError: emailError?.message ?? (
-      emailData?.success === true
-        ? null
-        : emailData?.error ?? "Email delivery was not confirmed."
-    )
+    emailError: !member.email
+      ? "Member has no email address."
+      : emailError?.message ?? (
+        emailData?.success === true
+          ? null
+          : emailData?.error ?? "Email delivery was not confirmed."
+      )
   };
 }
 

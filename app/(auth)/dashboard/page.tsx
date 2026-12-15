@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { toast } from 'sonner'
-import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
+import { BarChart, Bar, PieChart, Pie, Cell, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
 import { Users, DollarSign, Briefcase, AlertCircle, CheckCircle, Clock, Plus, Trash2, CalendarDays, ChevronRight, Pencil } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
 import { recordActivityLog } from '@/lib/constants'
@@ -302,11 +302,19 @@ export default function DashboardPage() {
     value: members.filter(member => member.branch_id === branch.id).length,
   })), [branches, members])
 
+  const affiliateMembershipData = useMemo(() => affiliates
+    .map(affiliate => ({
+      name: affiliate.acronym || affiliate.official_name,
+      fullName: affiliate.official_name,
+      members: members.filter(member => member.affiliate_id === affiliate.id).length,
+    }))
+    .sort((a, b) => b.members - a.members), [affiliates, members])
+
   const affiliateSnapshot = useMemo(() => {
     const activeAffiliates = affiliates.filter(affiliate => affiliate.active !== false)
       .map(affiliate => ({
         ...affiliate,
-        memberCount: Number(affiliate.declared_membership ?? 0),
+        memberCount: members.filter(member => member.affiliate_id === affiliate.id).length,
         lastSubscription: affiliatePayments
           .filter(payment => payment.affiliate_id === affiliate.id && payment.status === 'Received')
           .sort((a, b) => Date.parse(b.payment_date || b.recorded_at) - Date.parse(a.payment_date || a.recorded_at))[0],
@@ -475,6 +483,55 @@ export default function DashboardPage() {
               </CardContent>
             </Card>
           </div>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Registered members by affiliate</CardTitle>
+              <CardDescription>Individual members currently registered with each affiliate</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {isLoadingDashboard ? <p className="text-sm text-muted-foreground">Loading affiliate membership…</p> : affiliateMembershipData.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No affiliates found.</p>
+              ) : (
+                <ResponsiveContainer width="100%" height={360}>
+                  <LineChart data={affiliateMembershipData} margin={{ top: 12, right: 24, bottom: 56, left: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                    <XAxis
+                      dataKey="name"
+                      angle={-35}
+                      textAnchor="end"
+                      interval={0}
+                      height={72}
+                      tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      formatter={(value) => [value, 'Registered members']}
+                      labelFormatter={(_label, payload) => payload?.[0]?.payload?.fullName ?? _label}
+                      contentStyle={{ borderRadius: 12, border: '1px solid hsl(var(--border))', backgroundColor: 'hsl(var(--background))' }}
+                    />
+                    <Legend />
+                    <Line
+                      type="monotone"
+                      dataKey="members"
+                      name="Registered members"
+                      stroke="#315A85"
+                      strokeWidth={3}
+                      activeDot={{ r: 7, strokeWidth: 0 }}
+                      dot={{ r: 4, fill: '#4F8A8B', strokeWidth: 2, stroke: 'hsl(var(--background))' }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              )}
+            </CardContent>
+          </Card>
 
           <div className="grid gap-6 lg:grid-cols-2">
             <Card>
