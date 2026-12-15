@@ -80,12 +80,12 @@ export default function MembersPage() {
   const [isLoading, setIsLoading] = useState(false)
   const [busyAffiliateId, setBusyAffiliateId] = useState<string | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
-
+  
   const [roles, setRoles] = useState<Role[]>([])
-
+  
   const [permissions, setPermissions] = useState<Permission[]>([])
   const perPage = 10
-
+  
   useEffect(() => {
     if (!user) return;
 
@@ -232,7 +232,7 @@ export default function MembersPage() {
   }
   const persistAffiliates = (next: Affiliate[]) => setAffiliates(next)
   const persistMembers = (next: Member[]) => setMembers(next.filter(member => isSecretaryGeneral || member.branch_id === user?.branchId))
-
+  
   const handleAffiliateSubmit = async (draft: AffiliateDraft) => {
     setIsLoading(true);
     try {
@@ -380,7 +380,7 @@ export default function MembersPage() {
     textDownload(`${affiliate.acronym.toLowerCase()}-invoice.txt`, `ZATUC AFFILIATION INVOICE\n${affiliate.official_name}\nIssued: ${new Date().toLocaleDateString()}\nDeclared membership: ${affiliate.declared_membership}\nDues rate: ${affiliate.dues_rate || 'Not recorded'}\nPayments recorded: ${payments.length}\nEstimated arrears: E${estimatedArrears.toFixed(2)}\nNote: Estimate is based on the declared/paid-up membership gap; finance should verify before issuing.`)
   }
   const certificate = (affiliate: Affiliate) => textDownload(`${affiliate.acronym.toLowerCase()}-good-standing.txt`, `ZATUC GOOD-STANDING CERTIFICATE\n\nThis certifies that ${affiliate.official_name} (${affiliate.acronym}) is recorded as ${affiliate.financial_standing} as of ${new Date().toLocaleDateString()}.\n\nSecretary General: ${user?.name || 'ZATUC office'}`)
-
+  
   const handleAffiliateAction = async (payload: Record<string, string>) => {
     if (!selectedAffiliate || !affiliateAction) return;
     const { data: { session }, error } = await supabase().auth.getSession()
