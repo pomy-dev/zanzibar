@@ -47,7 +47,16 @@ import { AppUser } from '@/lib/types'
 
 const statusStyles: Record<AffiliateStatus, string> = { Active: 'bg-emerald-100 text-emerald-800', Provisional: 'bg-amber-100 text-amber-800', Suspended: 'bg-orange-100 text-orange-800', Expelled: 'bg-red-100 text-red-800', Withdrawn: 'bg-slate-100 text-slate-700' }
 const financialStyles: Record<FinancialStanding, string> = { 'Good standing': 'bg-emerald-100 text-emerald-800', Arrears: 'bg-amber-100 text-amber-800', Suspended: 'bg-red-100 text-red-800' }
-const csvDownload = (filename: string, rows: unknown[][]) => { const csv = rows.map(row => row.map(value => `"${String(value ?? '').replaceAll('"', '""')}"`).join(',')).join('\n'); const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = filename; link.click(); URL.revokeObjectURL(link.href) }
+const csvDownload = (filename: string, records: Record<string, unknown>[]) => {
+  const keys = [...new Set(records.flatMap(record => Object.keys(record)))];
+  const values = (value: unknown) => value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  const widths = keys.map(key => Math.min(80, Math.max(key.length, ...records.map(record => values(record[key]).length))));
+  const cell = (value: unknown, width: number) => `"${values(value).padEnd(width).replaceAll('"', '""')}"`;
+  const csv = [keys.map((key, index) => cell(key, widths[index])).join(','), ...records.map(record => keys.map((key, index) => cell(record[key], widths[index])).join(','))].join('\r\n');
+  const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' })); link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+const reportValue = (value: unknown): string => value == null || value === '' ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+const escapeReportHtml = (value: unknown) => reportValue(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 const textDownload = (filename: string, content: string, type = 'text/plain') => { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([content], { type })); link.download = filename; link.click(); URL.revokeObjectURL(link.href) }
 
 export default function MembersPage() {
@@ -80,12 +89,12 @@ export default function MembersPage() {
   const [isLoading, setIsLoading] = useState(false)
   const [busyAffiliateId, setBusyAffiliateId] = useState<string | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
-  
+
   const [roles, setRoles] = useState<Role[]>([])
-  
+
   const [permissions, setPermissions] = useState<Permission[]>([])
   const perPage = 10
-  
+
   useEffect(() => {
     if (!user) return;
 
@@ -232,7 +241,7 @@ export default function MembersPage() {
   }
   const persistAffiliates = (next: Affiliate[]) => setAffiliates(next)
   const persistMembers = (next: Member[]) => setMembers(next.filter(member => isSecretaryGeneral || member.branch_id === user?.branchId))
-  
+
   const handleAffiliateSubmit = async (draft: AffiliateDraft) => {
     setIsLoading(true);
     try {
@@ -347,9 +356,65 @@ export default function MembersPage() {
   }
 
   const exportAffiliates = () => {
-    const source = affiliates;
-    csvDownload('ZATUC-affiliates.csv', [['Affiliate ID', 'Official name', 'Acronym', 'Status', 'Financial standing', 'Declared members', 'Paid-up members', 'Sectors', 'Regions'],
-    ...source.map((item: Affiliate) => [item.affiliate_id, item.official_name, item.acronym, item.status, item.financial_standing, item.declared_membership, item.paid_up_membership, item.sectors.join('; '), item.regions.join('; ')])])
+    csvDownload('ZATUC-membership-register.csv', [
+      ...affiliates.map(item => ({ RecordType: 'Affiliate', ...item } as unknown as Record<string, unknown>)),
+      ...members.map(item => ({ RecordType: 'Member', AffiliateName: affiliates.find(affiliate => affiliate.id === item.affiliate_id)?.official_name || 'Unlinked', ...item } as unknown as Record<string, unknown>)),
+    ])
+  }
+
+  const printReport = () => {
+    const active = affiliates.filter(item => item.active);
+    const activeMembers = members.filter(item => (item.tucoswa_status || 'Active') === 'Active');
+    const financialCount = (standing: string) => affiliates.filter(item => item.financial_standing === standing).length;
+    const subscriptionCount = (status: string) => members.filter(item => (item.subscription_status || 'Not recorded') === status).length;
+    const affiliateRows = affiliates.map(item => `<tr><td><strong>${escapeReportHtml(item.official_name)}</strong><small>${escapeReportHtml(item.acronym)} · ${escapeReportHtml(item.affiliate_id)}</small></td><td>${escapeReportHtml([item.physical_address, ...(item.regions || [])].filter(Boolean).join(', ') || item.postal_address || '—')}</td><td>${registeredMemberCounts[item.id] ?? 0}</td><td>${escapeReportHtml(item.financial_standing)}</td><td>${escapeReportHtml(item.status)}</td><td>${item.active ? 'Active' : 'Archived'}</td></tr>`).join('');
+    const memberRows = members.map(member => `<tr><td><strong>${escapeReportHtml(member.name)}</strong><small>${escapeReportHtml(member.member_id)}</small></td><td>${escapeReportHtml(affiliates.find(item => item.id === member.affiliate_id)?.acronym || 'Unlinked')}</td><td>${escapeReportHtml(member.gender)} · ${escapeReportHtml(member.dob || 'DOB not recorded')}</td><td>${escapeReportHtml(member.workplace)} · ${escapeReportHtml(member.job_category || 'Category not recorded')}</td><td>${escapeReportHtml(member.join_date ? new Date(member.join_date).toLocaleDateString() : 'Not recorded')}</td><td>${escapeReportHtml(member.tucoswa_status || 'Active')}</td><td>${escapeReportHtml(member.subscription_status || 'Not recorded')}</td></tr>`).join('');
+    const comparisonRows = affiliates.map(item => {
+      const count = registeredMemberCounts[item.id] ?? 0;
+      const pct = members.length ? Math.round(count / Math.max(1, ...affiliates.map(a => registeredMemberCounts[a.id] ?? 0)) * 100) : 0;
+      return `<tr><td>${escapeReportHtml(item.acronym)}</td><td><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div></td><td>${count}</td></tr>`;
+    }).join('');
+    const reportWindow = window.open('', '_blank');
+    if (!reportWindow) {
+      toast.error('Allow pop-ups to open the printable report.');
+      return;
+    }
+    reportWindow.document.write(
+      `<!doctype html>
+      <html>
+      <head>
+      <meta charset="utf-8">
+      <title>ZATUC Membership Report</title>
+      <style>
+      *{box-sizing:border-box}
+      body{font-family:Arial,Helvetica,sans-serif;color:#152b25;margin:0;background:#eef3f1}
+      main{max-width:1200px;margin:32px auto;background:white;padding:42px}
+      header{background:#123d32;color:white;padding:30px 34px;border-radius:14px}
+      header .eyebrow{color:#a8d5be;text-transform:uppercase;letter-spacing:.14em;font-size:11px;font-weight:bold}
+      h1{margin:9px 0;font-size:28px}
+      header p{margin:0;color:#d4e6dd}
+      .summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:22px 0 32px}
+      .metric{padding:17px;border:1px solid #dce8e2;border-radius:10px;background:#f6faf8}
+      .metric b{display:block;font-size:24px;color:#17604c}
+      .metric span{font-size:11px;color:#52665e}
+      h2{font-size:19px;margin:30px 0 14px;border-bottom:2px solid #dce8e2;padding-bottom:8px}
+      table{width:100%;border-collapse:collapse;font-size:10px;table-layout:auto;margin:12px 0 22px}
+      th,td{border:1px solid #e1e8e4;padding:7px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+      thead th{background:#174b3c;color:white;font-weight:bold}
+      tbody th{background:#f5f8f6;color:#43564e}
+      td small{display:block;color:#60736b;margin-top:3px}
+      .bar-track{height:12px;background:#e7f1ec;border-radius:8px;min-width:100px}
+      .bar-fill{height:12px;background:#168264;border-radius:8px}
+      .toolbar{position:fixed;right:20px;top:18px;background:#17604c;color:white;border:0;border-radius:8px;padding:11px 16px;font-weight:bold;cursor:pointer}
+      @page{size:landscape;margin:14mm}
+      @media print{body{background:white}
+      main{max-width:none;margin:0;padding:0}
+      .toolbar{display:none}tr{break-inside:avoid}
+      thead{display:table-header-group}
+      }
+    </style>
+    </head><body><button class="toolbar" onclick="window.print()">Print / Save as PDF</button><main><header><div class="eyebrow">ZATUC · Membership administration</div><h1>Affiliates & Members Report</h1><p>Generated ${escapeReportHtml(new Date().toLocaleString())} · Complete register</p></header><div class="summary"><div class="metric"><b>${affiliates.length}</b><span>Total affiliates</span></div><div class="metric"><b>${active.length}</b><span>Active affiliates</span></div><div class="metric"><b>${members.length}</b><span>Total members</span></div><div class="metric"><b>${activeMembers.length}</b><span>Active members</span></div></div><h2>Member count by affiliate</h2><table><thead><tr><th>Affiliate</th><th>Relative member count</th><th>Members</th></tr></thead><tbody>${comparisonRows || '<tr><td colspan="3">No affiliates recorded.</td></tr>'}</tbody></table><h2>Affiliate register</h2><table><thead><tr><th>Affiliate</th><th>Location</th><th>Members</th><th>Financial standing</th><th>Affiliate status</th><th>Record status</th></tr></thead><tbody>${affiliateRows || '<tr><td colspan="6">No affiliates recorded.</td></tr>'}</tbody></table><h2>Member register</h2><table><thead><tr><th>Member</th><th>Affiliate</th><th>Demographics</th><th>Workplace / category</th><th>Joined</th><th>Member status</th><th>Subscription status</th></tr></thead><tbody>${memberRows || '<tr><td colspan="7">No members recorded.</td></tr>'}</tbody></table><h2>Status overview</h2><table><tbody><tr><th>Affiliate financial standing</th><td>Good standing: ${financialCount('Good standing')}</td><td>Arrears: ${financialCount('Arrears')}</td><td>Suspended: ${financialCount('Suspended')}</td></tr><tr><th>Member subscription status</th><td>Paid: ${subscriptionCount('Paid')}</td><td>Pending: ${subscriptionCount('Pending')}</td><td>In arrears: ${subscriptionCount('In arrears')}</td><td>Not recorded: ${subscriptionCount('Not recorded')}</td></tr></tbody></table></main><script>window.onload=()=>setTimeout(()=>window.print(),350)</script></body></html>`);
+    reportWindow.document.close();
   }
 
   const generateReport = async (affiliate: Affiliate, reportType: string) => {
@@ -380,7 +445,7 @@ export default function MembersPage() {
     textDownload(`${affiliate.acronym.toLowerCase()}-invoice.txt`, `ZATUC AFFILIATION INVOICE\n${affiliate.official_name}\nIssued: ${new Date().toLocaleDateString()}\nDeclared membership: ${affiliate.declared_membership}\nDues rate: ${affiliate.dues_rate || 'Not recorded'}\nPayments recorded: ${payments.length}\nEstimated arrears: E${estimatedArrears.toFixed(2)}\nNote: Estimate is based on the declared/paid-up membership gap; finance should verify before issuing.`)
   }
   const certificate = (affiliate: Affiliate) => textDownload(`${affiliate.acronym.toLowerCase()}-good-standing.txt`, `ZATUC GOOD-STANDING CERTIFICATE\n\nThis certifies that ${affiliate.official_name} (${affiliate.acronym}) is recorded as ${affiliate.financial_standing} as of ${new Date().toLocaleDateString()}.\n\nSecretary General: ${user?.name || 'ZATUC office'}`)
-  
+
   const handleAffiliateAction = async (payload: Record<string, string>) => {
     if (!selectedAffiliate || !affiliateAction) return;
     const { data: { session }, error } = await supabase().auth.getSession()
@@ -575,17 +640,10 @@ export default function MembersPage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={view === 'affiliates'
-            ? exportAffiliates
-            : () => csvDownload('ZATUC-workers.csv', [['Member ID', 'Name', 'Affiliate', 'Status', 'Subscription'],
-            ...filteredMembers.map(member => [member.member_id, member.name,
-            affiliates.find(item => item.id === member.affiliate_id)?.acronym || 'Unlinked',
-            member.tucoswa_status || 'Active',
-            member.subscription_status || 'Not recorded'])
-            ])} className="gap-2">
-            <Download className="h-4 w-4" />Export
+          <Button variant="outline" onClick={exportAffiliates} className="gap-2">
+            <Download className="h-4 w-4" />Export all
           </Button>
-          <Button variant="outline" onClick={() => window.print()} className="gap-2">
+          <Button variant="outline" onClick={printReport} className="gap-2">
             <Printer className="h-4 w-4" />Print
           </Button>
           {isSecretaryGeneral && <Button variant={statusRequests.length + transferRequests.length ? 'default' : 'outline'} onClick={() => setShowApprovals(true)} className="gap-2">
