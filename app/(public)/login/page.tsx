@@ -137,6 +137,12 @@ export default function LoginPage() {
               />
             </div>
 
+            <div className="-mt-2 text-right">
+              <a href="/forgot-password" className="text-sm font-medium text-primary hover:underline">
+                Forgot Password? Click here
+              </a>
+            </div>
+
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? 'Signing in...' : 'Sign In'}
             </Button>
