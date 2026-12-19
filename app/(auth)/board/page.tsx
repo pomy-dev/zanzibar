@@ -1225,6 +1225,7 @@ export default function UserManagementPage() {
                                   <DropdownMenuItem
                                     className="text-destructive focus:text-destructive"
                                     onClick={() => handleDeleteUser(u.id)}
+                                    disabled={user?.email === "sg@zatuc.com"}
                                   >
                                     <Trash2 className="w-4 h-4 mr-2" />
                                     Delete User
@@ -1434,6 +1435,7 @@ export default function UserManagementPage() {
                   }))
                 }
                 placeholder="jane.doe@union.org"
+                disabled={editingUser ? true : false}
               />
             </div>
 
@@ -1489,6 +1491,7 @@ export default function UserManagementPage() {
                     status: checked ? 'active' : 'inactive',
                   }))
                 }
+                disabled={editingUser ? true : false}
               />
             </div>
           </div>
