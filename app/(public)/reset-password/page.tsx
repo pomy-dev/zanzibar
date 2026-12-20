@@ -24,6 +24,7 @@ export default function ResetPasswordPage() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [error, setError] = useState('')
 
+
   useEffect(() => {
     if (verificationStarted.current) return
     verificationStarted.current = true
@@ -31,35 +32,76 @@ export default function ResetPasswordPage() {
     const verifyRecovery = async () => {
       try {
         const supabase = getSupabaseBrowserClient()
-        if (!supabase) throw new Error('Supabase is not configured.')
 
-        const params = new URLSearchParams(window.location.search)
+        if (!supabase) {
+          throw new Error('Supabase is not configured.')
+        }
+
+        const url = new URL(window.location.href)
+        const params = url.searchParams
+
+        // Password successfully updated
         if (params.get('updated') === '1') {
           setSuccess(true)
           return
         }
 
-        const hashParams = new URLSearchParams(window.location.hash.substring(1))
-        const authError = hashParams.get('error_description')
-        if (authError) throw new Error(authError)
+        // Capture the code before Supabase potentially removes it
+        const hasRecoveryCode = params.has('code')
 
-        const accessToken = hashParams.get('access_token')
-        const refreshToken = hashParams.get('refresh_token')
-        const type = hashParams.get('type')
+        // Check for authentication errors
+        const hashParams = new URLSearchParams(
+          url.hash.substring(1)
+        )
 
-        if (accessToken && refreshToken && type === 'recovery') {
-          const { data, error: sessionError } = await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken })
-          if (sessionError || !data.session) throw new Error(sessionError?.message || 'Unable to verify this reset link.')
-          window.history.replaceState({}, '', '/reset-password?verified=1')
-          setVerified(true)
-          return
+        const authError =
+          params.get('error_description') ||
+          hashParams.get('error_description')
+
+        if (authError) {
+          throw new Error(authError)
         }
 
-        const { data: { session }, error: sessionError } = await supabase.auth.getSession()
-        if (sessionError || !session || params.get('verified') !== '1') throw new Error('This password reset link is invalid or has expired. Request a new one to continue.')
+        // Accept either a new recovery callback or an already
+        // verified recovery session.
+        const isVerifiedCallback = params.get('verified') === '1'
+
+        if (!hasRecoveryCode && !isVerifiedCallback) {
+          throw new Error(
+            'This password reset link is invalid or has expired. Request a new one to continue.'
+          )
+        }
+
+        // The @supabase/ssr browser client automatically handles
+        // the PKCE code exchange during auth initialization.
+        // getSession() waits for that initialization.
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession()
+
+        if (sessionError || !session) {
+          throw new Error(
+            sessionError?.message ||
+            'Unable to verify this password reset link. Request a new one.'
+          )
+        }
+
+        // Remove the authentication code from the URL
+        window.history.replaceState(
+          {},
+          '',
+          '/reset-password?verified=1'
+        )
+
         setVerified(true)
+
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to verify this password reset link.')
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to verify this password reset link.'
+        )
       } finally {
         setLoading(false)
       }
@@ -67,6 +109,7 @@ export default function ResetPasswordPage() {
 
     void verifyRecovery()
   }, [])
+
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
