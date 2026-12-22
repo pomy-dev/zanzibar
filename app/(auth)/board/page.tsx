@@ -88,6 +88,8 @@ export default function UserManagementPage() {
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [dateFilter, setDateFilter] = useState<string>('all')
   const [activitySearch, setActivitySearch] = useState('')
+  const [activityUserFilter, setActivityUserFilter] = useState('all')
+  const [activityDateFilter, setActivityDateFilter] = useState('')
 
   // Pagination
   const [usersPage, setUsersPage] = useState(1)
@@ -207,7 +209,7 @@ export default function UserManagementPage() {
 
   useEffect(() => {
     setLogsPage(1)
-  }, [activitySearch])
+  }, [activitySearch, activityUserFilter, activityDateFilter])
 
   // ---------- Helpers ----------
   const getRoleName = (roleId: string) =>
@@ -251,16 +253,21 @@ export default function UserManagementPage() {
   }, [users, searchQuery, statusFilter, dateFilter, roles])
 
   const filteredLogs = useMemo(() => {
-    if (!activitySearch.trim()) return logs
     const q = activitySearch.toLowerCase()
-    return logs.filter(
-      (log) =>
+    return logs.filter((log) => {
+      const logUserId = log.userId ?? (log as ActivityLogEntry & { user_id?: string }).user_id
+      const matchesUser = activityUserFilter === 'all' || logUserId === activityUserFilter
+      const matchesDate = !activityDateFilter ||
+        new Date(log.created_at).toLocaleDateString('en-CA') === activityDateFilter
+      const matchesSearch = !q ||
         (log.user_name ?? '').toLowerCase().includes(q) ||
         (log.action ?? '').toLowerCase().includes(q) ||
         (log.details ?? '').toLowerCase().includes(q) ||
         (log.ip ?? '').toLowerCase().includes(q)
-    )
-  }, [logs, activitySearch])
+
+      return matchesUser && matchesDate && matchesSearch
+    })
+  }, [logs, activitySearch, activityUserFilter, activityDateFilter])
 
   // Pagination slices
   const usersTotalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE))
@@ -1034,7 +1041,9 @@ export default function UserManagementPage() {
               <div className="flex flex-wrap gap-2 items-center">
                 <Select
                   value={statusFilter}
-                  onValueChange={(value) => setStatusFilter(value as string)}
+                  onValueChange={(value) => {
+                    if (value !== null) setStatusFilter(value as string)
+                  }}
                 >
                   <SelectTrigger className="w-[140px]">
                     <Filter className="w-4 h-4 mr-2" />
@@ -1049,7 +1058,9 @@ export default function UserManagementPage() {
 
                 <Select
                   value={dateFilter}
-                  onValueChange={(value) => setDateFilter(value as string)}
+                  onValueChange={(value) => {
+                    if (value !== null) setDateFilter(value as string)
+                  }}
                 >
                   <SelectTrigger className="w-[160px]">
                     <Calendar className="w-4 h-4 mr-2" />
@@ -1269,6 +1280,38 @@ export default function UserManagementPage() {
                 />
               </div>
 
+              <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
+                <Select
+                  value={activityUserFilter}
+                  onValueChange={(value) => {
+                    if (value !== null) setActivityUserFilter(value)
+                  }}
+                >
+                  <SelectTrigger className="w-full sm:w-56" aria-label="Filter activity by user account">
+                    <SelectValue placeholder="All user accounts">
+                      {activityUserFilter === 'all'
+                        ? 'All user accounts'
+                        : users.find((u) => u.id === activityUserFilter)?.email ?? 'All user accounts'}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All user accounts</SelectItem>
+                    {users.map((u) => (
+                      <SelectItem key={u.id} value={u.id}>
+                        {u.email}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  type="date"
+                  value={activityDateFilter}
+                  onChange={(e) => setActivityDateFilter(e.target.value)}
+                  aria-label="Filter activity by date"
+                  className="w-full sm:w-44"
+                />
+              </div>
+
               <DropdownMenu>
                 <DropdownMenuTrigger
                   disabled={exporting}
@@ -1459,9 +1502,9 @@ export default function UserManagementPage() {
               <Label htmlFor="role">Role</Label>
               <Select
                 value={roles.find(r => r.id === formData.roleId)?.name}
-                onValueChange={(val) =>
-                  setFormData((prev) => ({ ...prev, roleId: val ?? '' }))
-                }
+                onValueChange={(val) => {
+                  if (val !== null) setFormData((prev) => ({ ...prev, roleId: val }))
+                }}
               >
                 <SelectTrigger id="role">
                   <SelectValue placeholder="Select role" />
