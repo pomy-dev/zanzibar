@@ -205,3 +205,6 @@ export const printMemberCard = (member: Member, affiliate: any) => {
   cardWindow.document.close()
   cardWindow.focus()
 }
+
+export   const formatCurrency = (value: number) =>
+    `TZS${value.toLocaleString('en-SZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`

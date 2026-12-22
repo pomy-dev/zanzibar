@@ -105,7 +105,7 @@ export function BulkImportModal({
     return header
       .toLowerCase()
       .trim()
-      .replace(/[\s_-]+/g, '')
+      .replace(/[^a-z0-9]/g, '')
   }
 
   // Find a value using alternative column names
@@ -223,9 +223,9 @@ export function BulkImportModal({
 
       const importedMembers: ParsedMember[] = rows.map((row: any, index: any) => {
 
-        const name = getValue(row, 'name', 'full_name')
-        const email = getValue(row, 'email')
-        const phone = getValue(row, 'phone')
+        const name = getValue(row, 'name', 'full name', 'full_name', 'member name')
+        const email = getValue(row, 'email', 'email address', 'e-mail')
+        const phone = getValue(row, 'phone', 'phone number', 'mobile', 'mobile number', 'contact number')
         const genderValue = getValue(row, 'gender')
         const dob = normalizeDate(
           getValue(row, 'dob', 'dateOfBirth', 'date_of_birth')
@@ -235,8 +235,10 @@ export function BulkImportModal({
         const address = getValue(
           row,
           'address',
+          'physical address',
           'physicalAddress',
-          'physical_address'
+          'physical_address',
+          'residential address'
         )
 
         const nextOfKin = getValue(
@@ -275,20 +277,9 @@ export function BulkImportModal({
 
         const missingFields: string[] = []
 
-        if (!memberId) missingFields.push('Member ID')
         if (!name) missingFields.push('Name')
         if (!email) missingFields.push('Email')
         if (!phone) missingFields.push('Phone')
-        if (!genderValue) missingFields.push('Gender')
-        if (!dob) missingFields.push('Date of Birth')
-        if (!workplace) missingFields.push('Workplace')
-        if (!address) missingFields.push('Physical Address')
-        if (!nextOfKin) missingFields.push('Next of Kin')
-        if (!nextOfKinPhone) missingFields.push('Next of Kin Phone')
-
-        if (!affiliateId && !isBranchAdmin && !importedBranchName) {
-          missingFields.push('Branch')
-        }
 
         let error = ''
 
@@ -444,27 +435,27 @@ export function BulkImportModal({
               <div className="bg-secondary/50 p-3 rounded-md space-y-2">
 
                 <p className="font-medium">
-                  Required columns:
+                  Required columns (headers are case- and format-insensitive):
                 </p>
 
                 <code className="block text-xs break-words">
-                  name, email, phone, {affiliateId ? 'memberId (optional), branch (optional)' : 'branch'}
+                  name, email, phone
                 </code>
 
                 <p className="font-medium">
-                  Optional columns:
+                  Optional columns (any may be omitted):
                 </p>
 
                 <code className="block text-xs break-words">
-                  memberId, gender, dob, workplace, address,
+                  memberId, gender, dob, workplace, address, branch,
                   nextOfKin, nextOfKinPhone
                 </code>
 
               </div>
 
               {!affiliateId && <p className="mt-2 text-xs">
-                The branch column must contain a branch name that matches
-                a branch registered in the system.
+                Branch is optional. If supplied, its name must match a branch
+                registered in the system. Branch Admin imports use the assigned branch.
               </p>}
 
             </div>

@@ -43,6 +43,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { FullScreenLoader } from '@/components/fullScreenLoader'
 
 type AffiliateProfile = {
   name: string
@@ -155,8 +156,6 @@ function sortDocsByDateDesc(items: DocumentItem[]) {
     return tb - ta
   })
 }
-
-
 
 /** Inline edit: display → input when Edit is clicked */
 function EditableField({
@@ -369,6 +368,7 @@ export function AffiliateDashboardPage() {
   const [dueForm, setDueForm] = useState({ date: '', reference: '', amount: '', status: 'Received' })
   const [dueFile, setDueFile] = useState<File | null>(null)
   const [duePreview, setDuePreview] = useState<string | null>(null)
+  const [isLoading, setIsLoading] = useState(false)
 
   const [programmeForm, setProgrammeForm] = useState({ title: '', status: 'Planning', progress: '0', lead: '' })
   const [eventForm, setEventForm] = useState({ title: '', date: '', place: '', kind: 'Meeting' })
@@ -417,7 +417,7 @@ export function AffiliateDashboardPage() {
         }
         return
       }
-
+      setIsLoading(true)
       const [{ data: affiliateRow, error: affiliateError },
         loadedCases, loadedDocuments, loadedPayments, loadedLeadership,
         loadedStatusHistory, projectsResult, eventsResult, membersResult, memberSubscriptionsResult] = await Promise.all([
@@ -531,7 +531,7 @@ export function AffiliateDashboardPage() {
         setLoadError(message)
         toast.error(message)
       }
-    }).finally(() => { if (!cancelled) setIsLoadingAffiliate(false) })
+    }).finally(() => { if (!cancelled) setIsLoadingAffiliate(false); setIsLoading(false) })
 
     void loadAllSystemUsers().catch((error: unknown) => {
       console.error('Unable to load users:', error)
@@ -541,6 +541,7 @@ export function AffiliateDashboardPage() {
 
   const sections = ['Overview', 'About', 'Membership', 'Dues & finance', 'Programmes', 'Documents', 'Support']
   const duesChart = dueRows.slice(0, 4).reverse().map(row => ({ month: new Date(row.date).toLocaleDateString('en', { month: 'short' }), amount: row.amount }))
+
   const maxDues = Math.max(1, ...duesChart.map((item) => item.amount))
   const paidUpPct = membership?.declared
     ? Math.round((membership.paid / membership.declared) * 100)
@@ -684,6 +685,7 @@ export function AffiliateDashboardPage() {
     if (!supabase) { toast.error('Supabase is not configured.'); return }
     setMemberActionId(member.id)
     try {
+      setIsLoading(true)
       const { error } = await supabase.from('members').delete().eq('id', member.id).select('id').single()
       if (error) throw error
       setAffiliateMembers((previous) => previous.filter((item) => item.id !== member.id))
@@ -692,6 +694,7 @@ export function AffiliateDashboardPage() {
       toast.error(error instanceof Error ? error.message : 'Unable to remove member.')
     } finally {
       setMemberActionId(null)
+      setIsLoading(false)
     }
   }
 
@@ -1196,8 +1199,14 @@ export function AffiliateDashboardPage() {
   const removeDocument = (id: string) => {
     if (!window.confirm('Remove this document from your workspace?')) return
     if (!canManage) return
+    setIsLoading(true)
     void deleteAffiliateDocument(getSupabaseBrowserClient()!, id)
-      .then(() => { setDocuments(prev => prev.filter(d => d.id !== id)); setPreviewDoc(cur => cur?.id === id ? null : cur); touchUpdated() })
+      .then(() => {
+        setDocuments(prev => prev.filter(d => d.id !== id));
+        setPreviewDoc(cur => cur?.id === id ? null : cur);
+        touchUpdated()
+        setIsLoading(false)
+      })
       .catch((error: unknown) => toast.error(error instanceof Error ? error.message : 'Unable to remove document.'))
   }
   const downloadDocument = async (doc: DocumentItem) => {
@@ -1224,27 +1233,339 @@ export function AffiliateDashboardPage() {
     }
   }
 
-  const exportAffiliateReport = () => {
-    const report = [
-      `ZATUC affiliate report: ${affiliate!.name} (${affiliate!.acronym})`,
-      `Affiliate ID: ${affiliate!.affiliateCode}`, `Status: ${affiliate!.status}`,
-      `Financial standing: ${affiliate!.standing}`, `Email: ${affiliate!.email || 'Not recorded'}`,
-      `Phone: ${affiliate!.phone || 'Not recorded'}`, `Address: ${affiliate!.address || 'Not recorded'}`,
-      `Registration number: ${extraDetails.registrationNumber || 'Not recorded'}`,
-      `Affiliation date: ${extraDetails.affiliationDate || 'Not recorded'}`,
-      `Founding date: ${extraDetails.foundingDate || 'Not recorded'}`,
-      `Declared membership: ${membership?.declared}`, `Paid-up membership: ${membership?.paid}`,
-      `Women / men / other (member register): ${memberGenderCounts.women} / ${memberGenderCounts.men} / ${memberGenderCounts.other}`,
-      `Shop stewards: ${membership?.stewards}`, `Regions: ${membership?.regions || 'Not recorded'}`,
-      `Sectors: ${membership?.sectors || 'Not recorded'}`, `Documents: ${documents.length}`,
-      `Leadership: ${leadership.map(person => `${person.position}: ${person.name}`).join('; ') || 'Not recorded'}`,
-      `Payments recorded: ${dueRows.length}`, `Generated: ${new Date().toLocaleString()}`,
-    ].join('\n')
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(new Blob([report], { type: 'text/plain' }))
-    link.download = `${affiliate!.acronym.toLowerCase()}-affiliate-report.txt`
-    link.click()
-    URL.revokeObjectURL(link.href)
+  const exportAffiliateReport = async () => {
+    if (!affiliate) return
+
+    try {
+      const { jsPDF } = await import('jspdf')
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+      const pageWidth = pdf.internal.pageSize.getWidth()
+      const pageHeight = pdf.internal.pageSize.getHeight()
+      const margin = 15
+      const contentWidth = pageWidth - margin * 2
+      const primary = '#123d32'
+      const secondary = '#16745a'
+      const muted = '#64748b'
+      const generatedAt = new Date()
+      const generatedLabel = generatedAt.toLocaleString('en-GB')
+      const safeFilePart = (affiliate.acronym || 'affiliate').toLowerCase().replace(/[^a-z0-9-]+/g, '-')
+      let y = 52
+
+      const logoDataUrl = await fetch('/zatuc-logo.png')
+        .then(response => {
+          if (!response.ok) throw new Error('Logo could not be loaded')
+          return response.blob()
+        })
+        .then(blob => new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result))
+          reader.onerror = () => reject(reader.error)
+          reader.readAsDataURL(blob)
+        }))
+        .catch(() => null)
+
+      const drawHeader = () => {
+        pdf.setFillColor(primary)
+        pdf.rect(0, 0, pageWidth, 39, 'F')
+        if (logoDataUrl) {
+          try { pdf.addImage(logoDataUrl, 'PNG', margin, 6, 26, 26) } catch { /* Continue without unsupported image data. */ }
+        }
+        pdf.setTextColor('#ffffff')
+        pdf.setFont('helvetica', 'bold')
+        pdf.setFontSize(15)
+        pdf.text('AFFILIATE PROFILE REPORT', margin + 32, 15)
+        pdf.setFont('helvetica', 'normal')
+        pdf.setFontSize(10)
+        pdf.text(`${affiliate.name} (${affiliate.acronym})`, margin + 32, 22)
+        pdf.setTextColor('#d6e8df')
+        pdf.setFontSize(8)
+        pdf.text(`Affiliate ID ${affiliate.affiliateCode}  ·  Generated ${generatedLabel}`, margin + 32, 29)
+        pdf.setTextColor('#111827')
+      }
+
+      const addPage = () => {
+        pdf.addPage()
+        drawHeader()
+        y = 48
+      }
+
+      const ensureSpace = (height: number) => {
+        if (y + height > pageHeight - 18) addPage()
+      }
+
+      const section = (title: string, subtitle?: string) => {
+        ensureSpace(subtitle ? 17 : 12)
+        pdf.setFont('helvetica', 'bold')
+        pdf.setFontSize(11)
+        pdf.setTextColor(primary)
+        pdf.text(title.toUpperCase(), margin, y)
+        pdf.setDrawColor('#cbded4')
+        pdf.setLineWidth(0.35)
+        pdf.line(margin, y + 2, pageWidth - margin, y + 2)
+        y += 7
+        if (subtitle) {
+          pdf.setFont('helvetica', 'normal')
+          pdf.setFontSize(8)
+          pdf.setTextColor(muted)
+          pdf.text(subtitle, margin, y)
+          y += 5
+        }
+        pdf.setTextColor('#111827')
+      }
+
+      const cardRow = (items: { label: string; value: string; hint?: string }[]) => {
+        const gap = 3
+        const cardWidth = (contentWidth - gap * (items.length - 1)) / items.length
+        items.forEach((item, index) => {
+          const x = margin + index * (cardWidth + gap)
+          pdf.setFillColor('#edf5f1')
+          pdf.roundedRect(x, y, cardWidth, 24, 2, 2, 'F')
+          pdf.setFont('helvetica', 'normal')
+          pdf.setFontSize(7)
+          pdf.setTextColor(muted)
+          pdf.text(item.label, x + 3, y + 6)
+          pdf.setFont('helvetica', 'bold')
+          pdf.setFontSize(13)
+          pdf.setTextColor(primary)
+          pdf.text(item.value, x + 3, y + 13)
+          if (item.hint) {
+            pdf.setFont('helvetica', 'normal')
+            pdf.setFontSize(6.5)
+            pdf.setTextColor(muted)
+            pdf.text(item.hint, x + 3, y + 19)
+          }
+        })
+        y += 29
+        pdf.setTextColor('#111827')
+      }
+
+      const display = (value: unknown) => value === undefined || value === null || value === '' ? 'Not recorded' : String(value)
+      const displayDate = (value: string) => value ? new Date(value).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Not recorded'
+      const fmtMoney = (value: number) => `E${value.toLocaleString('en-SZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      const fmtPercent = (value: number) => `${Math.round(value)}%`
+
+      const keyValueTable = (rows: [string, string][]) => {
+        const labelWidth = 56
+        rows.forEach(([label, value], index) => {
+          const valueLines = pdf.splitTextToSize(value || 'Not recorded', contentWidth - labelWidth - 8) as string[]
+          const rowHeight = Math.max(8, valueLines.length * 4 + 3)
+          ensureSpace(rowHeight)
+          if (index % 2 === 0) {
+            pdf.setFillColor('#f6f9f7')
+            pdf.rect(margin, y, contentWidth, rowHeight, 'F')
+          }
+          pdf.setFont('helvetica', 'bold')
+          pdf.setFontSize(8)
+          pdf.setTextColor('#334155')
+          pdf.text(label, margin + 2, y + 5)
+          pdf.setFont('helvetica', 'normal')
+          pdf.setTextColor('#111827')
+          pdf.text(valueLines, margin + labelWidth, y + 5)
+          y += rowHeight
+        })
+        y += 4
+      }
+
+      const table = (headers: string[], rows: string[][], weights?: number[]) => {
+        const widths = weights
+          ? weights.map(weight => contentWidth * weight / weights.reduce((sum, item) => sum + item, 0))
+          : headers.map(() => contentWidth / headers.length)
+        const drawTableHeader = () => {
+          pdf.setFillColor(primary)
+          pdf.rect(margin, y, contentWidth, 8, 'F')
+          pdf.setFont('helvetica', 'bold')
+          pdf.setFontSize(7)
+          pdf.setTextColor('#ffffff')
+          let x = margin
+          headers.forEach((header, index) => {
+            pdf.text(header, x + 2, y + 5.4)
+            x += widths[index]
+          })
+          y += 8
+          pdf.setTextColor('#111827')
+        }
+        drawTableHeader()
+        rows.forEach((row, rowIndex) => {
+          const wrapped = row.map((value, index) => pdf.splitTextToSize(value || '—', widths[index] - 4) as string[])
+          const rowHeight = Math.max(8, ...wrapped.map(lines => lines.length * 3.8)) + 3
+          if (y + rowHeight > pageHeight - 18) {
+            addPage()
+            drawTableHeader()
+          }
+          if (rowIndex % 2 === 1) {
+            pdf.setFillColor('#f6f9f7')
+            pdf.rect(margin, y, contentWidth, rowHeight, 'F')
+          }
+          let x = margin
+          wrapped.forEach((lines, index) => {
+            pdf.setFont('helvetica', 'normal')
+            pdf.setFontSize(7)
+            pdf.text(lines, x + 2, y + 5)
+            x += widths[index]
+          })
+          pdf.setDrawColor('#e2e8f0')
+          pdf.line(margin, y + rowHeight, pageWidth - margin, y + rowHeight)
+          y += rowHeight
+        })
+        y += 5
+      }
+
+      const activeDocs = documents.filter(document => !document.archived)
+      const activeProgrammeCount = projects.filter(project => !project.archived).length
+      const activeEventCount = events.filter(event => !event.archived).length
+      const subscriptionsPaid = affiliateMembers.filter(member => member.subscription_status === 'Paid').length
+      const subscriptionRate = affiliateMembers.length ? subscriptionsPaid / affiliateMembers.length * 100 : 0
+      const activeRate = affiliateMembers.length ? activeMemberCount / affiliateMembers.length * 100 : 0
+      const totalPayments = dueRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
+      const paidUpRate = affiliateMembers.length ? membership!.paid / affiliateMembers.length * 100 : 0
+      const estimatedGap = Math.max(0, affiliateMembers.length - (membership?.paid ?? 0))
+
+      drawHeader()
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(17)
+      pdf.setTextColor('#111827')
+      pdf.text('Executive summary', margin, y)
+      y += 8
+      pdf.setFont('helvetica', 'normal')
+      pdf.setFontSize(9)
+      pdf.setTextColor(muted)
+      const summary = `${affiliate.name} is recorded as ${affiliate.status.toLowerCase()} with ${affiliate.standing.toLowerCase()} financial standing. The register contains ${affiliateMembers.length.toLocaleString()} members, of whom ${activeMemberCount.toLocaleString()} are active and ${subscriptionsPaid.toLocaleString()} have a paid subscription on record.`
+      const summaryLines = pdf.splitTextToSize(summary, contentWidth) as string[]
+      pdf.text(summaryLines, margin, y)
+      y += summaryLines.length * 4.5 + 6
+      pdf.setTextColor('#111827')
+
+      cardRow([
+        { label: 'REGISTERED MEMBERS', value: affiliateMembers.length.toLocaleString(), hint: `${fmtPercent(activeRate)} active` },
+        { label: 'PAID SUBSCRIPTIONS', value: subscriptionsPaid.toLocaleString(), hint: `${fmtPercent(subscriptionRate)} of register` },
+        { label: 'PAYMENTS RECORDED', value: String(dueRows.length), hint: fmtMoney(totalPayments) },
+        { label: 'ACTIVE PROGRAMMES', value: String(activeProgrammeCount), hint: `${activeEventCount} active events` },
+      ])
+
+      section('Affiliate identity & contact', 'Core registration and correspondence information')
+      keyValueTable([
+        ['Official name', affiliate.name], ['Acronym', affiliate.acronym], ['Affiliate ID', affiliate.affiliateCode],
+        ['Registration number', display(extraDetails.registrationNumber)], ['Affiliate status', affiliate.status],
+        ['Financial standing', affiliate.standing], ['Affiliation date', displayDate(extraDetails.affiliationDate)],
+        ['Founding date', displayDate(extraDetails.foundingDate)], ['Last updated', affiliate.updated],
+        ['Primary contact', affiliate.contact], ['Email', affiliate.email], ['Phone', affiliate.phone],
+        ['Physical address', affiliate.address], ['Postal address', extraDetails.postalAddress],
+        ['Website', extraDetails.website], ['Social media', extraDetails.socialMedia],
+        ['Correspondence email', extraDetails.correspondenceEmail], ['Correspondence phone', extraDetails.correspondencePhone],
+      ])
+
+      section('Membership profile', 'Counts are based on member records currently linked to this affiliate')
+      keyValueTable([
+        ['Registered member records', affiliateMembers.length.toLocaleString()],
+        ['Active members', `${activeMemberCount.toLocaleString()} (${fmtPercent(activeRate)})`],
+        ['Declared membership', display(membership?.declared)],
+        ['Paid-up membership (record)', display(membership?.paid)],
+        ['Paid subscription records', `${subscriptionsPaid.toLocaleString()} (${fmtPercent(subscriptionRate)})`],
+        ['Members to follow-up subscription', unpaidSubscriptionCount.toLocaleString()],
+        ['Paid-up return gap vs register', `${estimatedGap.toLocaleString()} members`],
+        ['Gender breakdown', `Women ${memberGenderCounts.women} · Men ${memberGenderCounts.men} · Other ${memberGenderCounts.other} · Unspecified ${genderUnspecified}`],
+        ['Affiliate gender return', `Women ${membership?.women ?? 0} · Men ${membership?.men ?? 0} · Other ${membership?.other ?? 0}`],
+        ['Shop stewards', display(membership?.stewards)],
+        ['Executive committee size', display(membership?.executiveCommittee)],
+        ['Regions represented', display(membership?.regions)], ['Sectors', display(membership?.sectors)],
+      ])
+
+      section('Dues & financial activity', 'Payment records and the affiliate’s current dues information')
+      keyValueTable([
+        ['Financial standing', affiliate.standing], ['Monthly dues rate', monthlyRate],
+        ['Payments on record', String(dueRows.length)], ['Total payments recorded', fmtMoney(totalPayments)],
+        ['Latest payment date', dueRows[0] ? displayDate(dueRows[0].date) : 'No payments recorded'],
+        ['Latest payment amount', dueRows[0] ? fmtMoney(dueRows[0].amount) : '—'],
+        ['Bank details', display(extraDetails.bankDetails)],
+      ])
+      table(['Payment date', 'Reference', 'Amount', 'Status', 'Receipt'], dueRows.map(row => [
+        displayDate(row.date), display(row.reference), fmtMoney(Number(row.amount) || 0), display(row.status), display(row.fileName),
+      ]), [1.1, 1.5, 1.1, 1, 1.8])
+
+      section('Governance & official records', 'Leadership, constitutional information, and document register')
+      keyValueTable([
+        ['Last congress', displayDate(membership?.lastCongress ?? '')],
+        ['Constitution version', display(membership?.constitutionVersion)],
+        ['Leadership records', String(leadership.length)], ['Active documents', String(activeDocs.length)],
+        ['Archived documents', String(documents.length - activeDocs.length)],
+      ])
+      if (leadership.length) {
+        table(['Position', 'Name', 'Email', 'Phone'], leadership.map(person => [
+          display(person.position), display(person.name), display(person.email), display(person.phone),
+        ]), [1.3, 1.6, 2, 1.3])
+      }
+      if (documents.length) {
+        table(['Document', 'Type', 'Caption / version', 'Date', 'Record status'], documents.map(document => [
+          display(document.name), display(document.type), display(document.caption), displayDate(document.date), document.archived ? 'Archived' : 'Active',
+        ]), [1.8, 1, 1.5, 1.1, 1.2])
+      }
+
+      section('Programmes, events & support', 'Current operational records in the affiliate workspace')
+      keyValueTable([
+        ['Active programmes', String(activeProgrammeCount)], ['Archived programmes', String(projects.length - activeProgrammeCount)],
+        ['Active events', String(activeEventCount)], ['Archived events', String(events.length - activeEventCount)],
+        ['Support cases', String(cases.length)],
+        ['Open support cases', String(cases.filter(item => !['closed', 'resolved', 'cancelled'].includes(item.status.toLowerCase())).length)],
+      ])
+      if (projects.length) {
+        table(['Programme', 'Status', 'Progress', 'Lead', 'Record'], projects.map(project => [
+          display(project.title), display(project.status), `${Math.min(100, Math.max(0, Number(project.progress) || 0))}%`, display(project.lead), project.archived ? 'Archived' : 'Active',
+        ]), [2.2, 1.2, 0.8, 1.3, 1])
+      }
+      if (events.length) {
+        table(['Event', 'Date', 'Location', 'Type', 'Record'], events.map(event => [
+          display(event.title), displayDate(event.date), display(event.place), display(event.kind), event.archived ? 'Archived' : 'Active',
+        ]), [1.8, 1, 1.5, 1, 1])
+      }
+      if (cases.length) {
+        table(['Case', 'Status', 'Last updated'], cases.map(item => [display(item.title), display(item.status), display(item.updated)]), [2.4, 1.4, 1.5])
+      }
+
+      section('Key observations', 'Calculated indicators to support follow-up; these are not compliance determinations')
+      const observations = [
+        `${activeMemberCount} of ${affiliateMembers.length} member records are active (${fmtPercent(activeRate)}).`,
+        `${subscriptionsPaid} of ${affiliateMembers.length} members have a Paid subscription status (${fmtPercent(subscriptionRate)}).`,
+        `${unpaidSubscriptionCount} members are not marked Paid and may need subscription follow-up.`,
+        `${activeDocs.length} active official document${activeDocs.length === 1 ? '' : 's'} are listed; constitution version: ${display(membership?.constitutionVersion)}.`,
+      ]
+      observations.forEach((item, index) => {
+        const lines = pdf.splitTextToSize(`${index + 1}. ${item}`, contentWidth - 8) as string[]
+        const height = lines.length * 4 + 4
+        ensureSpace(height)
+        pdf.setFillColor(index % 2 === 0 ? '#f1f7f4' : '#ffffff')
+        pdf.roundedRect(margin, y, contentWidth, height, 1, 1, 'F')
+        pdf.setFont('helvetica', 'normal')
+        pdf.setFontSize(8)
+        pdf.setTextColor('#334155')
+        pdf.text(lines, margin + 3, y + 5)
+        y += height + 1
+      })
+
+      if (statusHistory.length) {
+        section('Recent status history')
+        table(['Date', 'Status', 'Reason', 'Changed by'], statusHistory.slice(0, 10).map(item => [
+          displayDate(item.changed_at), display(item.status), display(item.reason), display(item.changed_by),
+        ]), [1, 1, 2.5, 1.5])
+      }
+
+      const pageCount = pdf.getNumberOfPages()
+      for (let page = 1; page <= pageCount; page += 1) {
+        pdf.setPage(page)
+        pdf.setDrawColor('#dbe4df')
+        pdf.line(margin, pageHeight - 12, pageWidth - margin, pageHeight - 12)
+        pdf.setFont('helvetica', 'normal')
+        pdf.setFontSize(7)
+        pdf.setTextColor(muted)
+        pdf.text(`ZATUC · ${affiliate.acronym} · Confidential affiliate profile`, margin, pageHeight - 7)
+        pdf.text(`Page ${page} of ${pageCount}`, pageWidth - margin, pageHeight - 7, { align: 'right' })
+      }
+
+      pdf.save(`${safeFilePart}-affiliate-report.pdf`)
+      toast.success('Affiliate profile PDF generated.')
+    } catch (error) {
+      console.error('Unable to generate affiliate PDF:', error)
+      toast.error(error instanceof Error ? error.message : 'Unable to generate affiliate PDF.')
+    }
   }
 
   if (!user || (!isAffiliateSecretary && !isSecretaryGeneral)) {
@@ -1286,7 +1607,7 @@ export function AffiliateDashboardPage() {
 
         <div className="mx-auto flex max-w-7xl justify-between gap-2 px-4 pt-4 md:px-7">
           {isSecretaryGeneral && <Button variant="ghost" size="icon" onClick={() => router.back()} className="mt-4"><ArrowLeft className='w-5 h-5' />Back</Button>}
-          <Button type="button" variant="outline" onClick={exportAffiliateReport}><Download className="mr-2 h-4 w-4" />Download report</Button>
+          <Button type="button" variant="outline" onClick={() => void exportAffiliateReport()}><Download className="mr-2 h-4 w-4" />Download PDF report</Button>
         </div>
 
         <div className="min-h-full bg-muted/20 p-4 md:p-7">
@@ -1666,7 +1987,10 @@ export function AffiliateDashboardPage() {
                   <div className="grid gap-4 xl:grid-cols-[0.85fr_1.15fr]">
                     <div className="rounded-xl border bg-card p-4 md:p-5">
                       <div className="flex items-start justify-between gap-3">
-                        <div><h4 className="font-semibold">Member gender breakdown</h4><p className="mt-1 text-sm text-muted-foreground">Gender of members linked to this affiliate</p></div>
+                        <div>
+                          <h4 className="font-semibold">Member gender breakdown</h4>
+                          <p className="mt-1 text-sm text-muted-foreground">Gender of members linked to this affiliate</p>
+                        </div>
                         <Badge variant="secondary">{memberGenderTotal.toLocaleString()} members</Badge>
                       </div>
 
@@ -2554,16 +2878,26 @@ export function AffiliateDashboardPage() {
             <SheetDescription>{committeeMembers.length} selected member{committeeMembers.length === 1 ? '' : 's'} · {currentAffiliate.name}</SheetDescription>
           </SheetHeader>
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 md:px-7">
-            {committeeMembers.length ? <div className="divide-y overflow-hidden rounded-xl border bg-card">
-              {committeeMembers.map((member, index) => <div key={member.id} className="flex items-center gap-3 p-4">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">{index + 1}</span>
-                <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{member.name}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{member.member_id} · {member.email || member.phone || 'No contact details'}</p></div>
-                <Badge variant="secondary">{member.tucoswa_status || 'Active'}</Badge>
-              </div>)}
-            </div> : <div className="rounded-xl border border-dashed p-10 text-center"><Users className="mx-auto h-8 w-8 text-muted-foreground" /><p className="mt-3 font-medium">No roster members selected</p><p className="mt-1 text-sm text-muted-foreground">Edit the committee and select members from this affiliate’s register.</p></div>}
+            {committeeMembers.length ?
+              <div className="divide-y overflow-hidden rounded-xl border bg-card">
+                {committeeMembers.map((member, index) => <div key={member.id} className="flex items-center gap-3 p-4">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">{index + 1}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{member.name}</p>
+                    <p className="mt-0.5 truncate text-xs text-muted-foreground">{member.member_id} · {member.email || member.phone || 'No contact details'}</p>
+                  </div>
+                  <Badge variant="secondary">{member.tucoswa_status || 'Active'}</Badge>
+                </div>)}
+              </div> :
+              <div className="rounded-xl border border-dashed p-10 text-center">
+                <Users className="mx-auto h-8 w-8 text-muted-foreground" />
+                <p className="mt-3 font-medium">No roster members selected</p>
+                <p className="mt-1 text-sm text-muted-foreground">Edit the committee and select members from this affiliate’s register.</p>
+              </div>}
           </div>
         </SheetContent>
       </Sheet>
+      <FullScreenLoader isLoading={isLoading} />
     </AffiliateCanManageContext.Provider>
   )
 }

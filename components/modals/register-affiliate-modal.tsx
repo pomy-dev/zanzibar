@@ -210,14 +210,14 @@ export function RegisterAffiliateModal({ open, onOpenChange, onSubmit, initialAf
           </section>
           <section className="space-y-4">
             <h3 className="font-semibold text-foreground">Membership & sectors</h3>
-            <div className="grid gap-4 md:grid-cols-4">
-              {field('declaredMembership', '∑ Membership', { type: 'number', min: 0 })}
-              {field('paidUpMembership', 'Paid-up Membership', { type: 'number', min: 0 })}
-              {field('femaleMembers', 'Women Members', { type: 'number', min: 0 })}
-              {field('maleMembers', 'Men Members', { type: 'number', min: 0 })}
-              {field('otherMembers', 'Other / Undisclosed', { type: 'number', min: 0 })}
+            <div className="grid gap-4 md:grid-cols-3">
+              {/* {field('declaredMembership', '∑ Membership', { type: 'number', min: 0 })} */}
+              {/* {field('paidUpMembership', 'Paid-up Membership', { type: 'number', min: 0 })} */}
+              {/* {field('femaleMembers', 'Women Members', { type: 'number', min: 0 })} */}
+              {/* {field('maleMembers', 'Men Members', { type: 'number', min: 0 })} */}
+              {/* {field('otherMembers', 'Other / Undisclosed', { type: 'number', min: 0 })} */}
               {field('shopStewards', 'Shop Stewards', { type: 'number', min: 0 })}
-              {field('ageGroups', 'Age-groups', { placeholder: '18–30: 100; 31–50: 250; 51+: 50', className: 'md:col-span-2' })}
+              {/* {field('ageGroups', 'Age-groups', { placeholder: '18–30: 100; 31–50: 250; 51+: 50', className: 'md:col-span-2' })} */}
               {field('sectors', 'Sectors Covered', { placeholder: 'Education, manufacturing, public service', className: 'md:col-span-2' })}
               {field('regions', 'Regions / Branches', { placeholder: 'Hhohho, Manzini, Lubombo, Shiselweni', className: 'md:col-span-2' })}
             </div>
@@ -226,40 +226,36 @@ export function RegisterAffiliateModal({ open, onOpenChange, onSubmit, initialAf
             <h3 className="font-semibold text-foreground">Financial & compliance</h3>
             <div className="grid gap-4 md:grid-cols-2">
               {field('duesRate', 'Subscription')}
-              {field('paymentHistory', 'Payment History', { placeholder: 'Current through September 2026' })}
+              {/* {field('paymentHistory', 'Payment History', { placeholder: 'Current through September 2026' })} */}
               {field('bankDetails', 'Bank details / payment reference')}
-              <div className="space-y-1.5">
-                <Label htmlFor="documentFiles">Document Register</Label>
-                <Input
-                  key={open ? 'document-files-open' : 'document-files-closed'}
-                  id="documentFiles"
-                  type="file"
-                  multiple
-                  accept=".pdf,.doc,.docx,image/*,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                  disabled={isLoading}
-                  onChange={event => setDocumentFiles(Array.from(event.target.files ?? []))}
-                />
-                {initialAffiliate?.documents.length ? (
-                  <p className="text-xs text-muted-foreground">
-                    Existing documents: {initialAffiliate.documents.map(document => document.name).join(', ')}
-                  </p>
-                ) : null}
-                {documentFiles.length > 0 && (
-                  <p className="text-xs text-muted-foreground">Selected: {documentFiles.map(file => file.name).join(', ')}</p>
-                )}
-              </div>
             </div>
           </section>
           <section className="space-y-2">
-            <Label htmlFor="notes">Restricted internal notes</Label>
-            <Textarea id="notes" value={formData.notes} onChange={event => update('notes', event.target.value)} placeholder="Compliance notes, follow-ups, or internal comments" />
+            {/* <Label htmlFor="notes">Restricted internal notes</Label>
+            <Textarea id="notes" value={formData.notes} onChange={event => update('notes', event.target.value)} placeholder="Compliance notes, follow-ups, or internal comments" /> */}
+            <Label htmlFor="documentFiles">Organization Legal Document</Label>
+            <Input
+              key={open ? 'document-files-open' : 'document-files-closed'}
+              id="documentFiles"
+              type="file"
+              multiple
+              accept=".pdf,.doc,.docx,image/*,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              disabled={isLoading}
+              onChange={event => setDocumentFiles(Array.from(event.target.files ?? []))}
+            />
+            {initialAffiliate?.documents.length ? (
+              <p className="text-xs text-muted-foreground">
+                Existing documents: {initialAffiliate.documents.map(document => document.name).join(', ')}
+              </p>
+            ) : null}
+            {documentFiles.length > 0 && (
+              <p className="text-xs text-muted-foreground">Selected: {documentFiles.map(file => file.name).join(', ')}</p>
+            )}
           </section>
           <div className="flex justify-end gap-2 border-t border-border pt-4">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={isLoading}>{
-              isLoading && <Spinner className="mr-2 h-4 w-4" />
-            }{
-                initialAffiliate ? 'Save affiliate' : 'Register affiliate'}
+            <Button type="submit" disabled={isLoading}>
+              {isLoading && <Spinner className="mr-2 h-4 w-4" />}{initialAffiliate ? 'Save affiliate' : 'Register affiliate'}
             </Button>
           </div>
         </form>

@@ -1225,7 +1225,7 @@ export default function UserManagementPage() {
                                   <DropdownMenuItem
                                     className="text-destructive focus:text-destructive"
                                     onClick={() => handleDeleteUser(u.id)}
-                                    disabled={user?.email === "sg@zatuc.com"}
+                                    disabled={u?.email === "sg@zatuc.union.com"}
                                   >
                                     <Trash2 className="w-4 h-4 mr-2" />
                                     Delete User

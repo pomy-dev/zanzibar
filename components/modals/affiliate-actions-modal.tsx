@@ -37,7 +37,7 @@ interface AffiliateActionsModalProps {
   onOpenChange: (open: boolean) => void
   onSubmit: (payload: AffiliateActionPayload) => void | Promise<void>
   onDocumentAction: (action: 'archive', document: AffiliateDocument) => void | Promise<void>
-  onLinkAction: (action: 'unlink', link: any) => void
+  onLinkAction: (action: 'unlink', link: any) => void | Promise<void>
 }
 
 const linkTypeOptions = [
@@ -234,6 +234,7 @@ export function AffiliateActionsModal({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [archivingDocumentId, setArchivingDocumentId] = useState<string | null>(null)
+  const [unlinkingLinkId, setUnlinkingLinkId] = useState<string | null>(null)
   const [archivedDocumentIds, setArchivedDocumentIds] = useState<Set<string>>(() => new Set())
 
   useEffect(() => {
@@ -243,6 +244,7 @@ export function AffiliateActionsModal({
     setPreviewUrl(null)
     setIsSubmitting(false)
     setArchivingDocumentId(null)
+    setUnlinkingLinkId(null)
     setArchivedDocumentIds(new Set())
   }, [open, action, affiliate?.id])
 
@@ -281,6 +283,16 @@ export function AffiliateActionsModal({
       toast.error(error instanceof Error ? error.message : 'Unable to archive document.')
     } finally {
       setArchivingDocumentId(null)
+    }
+  }
+
+  const unlinkRecord = async (link: any) => {
+    if (unlinkingLinkId !== null) return
+    setUnlinkingLinkId(link.id)
+    try {
+      await onLinkAction('unlink', link)
+    } finally {
+      setUnlinkingLinkId(null)
     }
   }
 
@@ -689,12 +701,21 @@ export function AffiliateActionsModal({
                           type="button"
                           variant="ghost"
                           size="sm"
-                          disabled={isSubmitting}
+                          disabled={isSubmitting || unlinkingLinkId !== null}
                           className="text-destructive"
-                          onClick={() => onLinkAction('unlink', link)}
+                          onClick={() => void unlinkRecord(link)}
                         >
-                          <Unlink className="mr-1 h-3.5 w-3.5" />
-                          Unlink
+                          {unlinkingLinkId === link.id ? (
+                            <>
+                              <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                              Unlinking…
+                            </>
+                          ) : (
+                            <>
+                              <Unlink className="mr-1 h-3.5 w-3.5" />
+                              Unlink
+                            </>
+                          )}
                         </Button>
                       </div>
                     ))}
