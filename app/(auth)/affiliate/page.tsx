@@ -639,9 +639,11 @@ export function AffiliateDashboardPage() {
       const supabase = getSupabaseBrowserClient()
       if (!supabase) throw new Error('Supabase is not configured.')
       const rows = incoming.map((member) => ({
+        // PostgreSQL date columns accept NULL for an omitted date, not an empty string.
+        date_of_birth: ((member as any).dob ?? (member as any).date_of_birth)?.trim() || null,
         member_id: member.member_id || `ZATUC-M-${crypto.randomUUID().slice(0, 8)}`,
         name: member.name?.trim() ?? '', email: member.email?.trim() ?? '', phone: member.phone?.trim() ?? '',
-        gender: member.gender || 'Other', date_of_birth: (member as any).dob ?? (member as any).date_of_birth ?? null,
+        gender: member.gender || 'Other',
         workplace: member.workplace ?? '', address: member.address ?? '', next_of_kin: member.next_of_kin ?? '',
         next_of_kin_phone: member.next_of_kin_phone ?? '', branch_id: member.branch_id || null,
         affiliate_id: currentAffiliate.id, tucoswa_status: 'Active', subscription_status: 'Pending',
