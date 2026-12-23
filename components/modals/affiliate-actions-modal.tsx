@@ -236,6 +236,7 @@ export function AffiliateActionsModal({
   const [archivingDocumentId, setArchivingDocumentId] = useState<string | null>(null)
   const [unlinkingLinkId, setUnlinkingLinkId] = useState<string | null>(null)
   const [archivedDocumentIds, setArchivedDocumentIds] = useState<Set<string>>(() => new Set())
+  const [unlinkedLinkIds, setUnlinkedLinkIds] = useState<Set<string>>(() => new Set())
 
   useEffect(() => {
     if (!open) return
@@ -246,6 +247,7 @@ export function AffiliateActionsModal({
     setArchivingDocumentId(null)
     setUnlinkingLinkId(null)
     setArchivedDocumentIds(new Set())
+    setUnlinkedLinkIds(new Set())
   }, [open, action, affiliate?.id])
 
   useEffect(() => {
@@ -291,6 +293,7 @@ export function AffiliateActionsModal({
     setUnlinkingLinkId(link.id)
     try {
       await onLinkAction('unlink', link)
+      setUnlinkedLinkIds((previous) => new Set(previous).add(link.id))
     } finally {
       setUnlinkingLinkId(null)
     }
@@ -685,7 +688,7 @@ export function AffiliateActionsModal({
                 <div className="space-y-2 rounded-lg border border-border bg-card p-3">
                   <p className="text-sm font-semibold">Current links</p>
                   <div className="divide-y divide-border">
-                    {links.map((link) => (
+                    {links.filter(link => !unlinkedLinkIds.has(link.id)).map((link) => (
                       <div
                         key={link.id}
                         className="flex items-center justify-between gap-2 py-2 text-sm first:pt-0 last:pb-0"
