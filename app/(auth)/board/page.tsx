@@ -1047,7 +1047,13 @@ export default function UserManagementPage() {
                 >
                   <SelectTrigger className="w-[140px]">
                     <Filter className="w-4 h-4 mr-2" />
-                    <SelectValue placeholder="Status" />
+                    <SelectValue placeholder="Status">
+                      {statusFilter === 'all'
+                        ? 'All Status'
+                        : statusFilter === 'active'
+                        ? 'Active'
+                        : 'Inactive'}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Status</SelectItem>
@@ -1064,7 +1070,15 @@ export default function UserManagementPage() {
                 >
                   <SelectTrigger className="w-[160px]">
                     <Calendar className="w-4 h-4 mr-2" />
-                    <SelectValue placeholder="Date Created" />
+                    <SelectValue placeholder="Date Created">
+                      {dateFilter === 'all'
+                        ? 'All Time'
+                        : dateFilter === '7d'
+                        ? 'Last 7 days'
+                        : dateFilter === '30d'
+                        ? 'Last 30 days'
+                        : 'Last 90 days'}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Time</SelectItem>

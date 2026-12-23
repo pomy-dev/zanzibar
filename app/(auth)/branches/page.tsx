@@ -49,6 +49,7 @@ import {
 import { toast } from 'sonner'
 import { FullScreenLoader } from '@/components/fullScreenLoader'
 import { useUserIP } from '@/lib/userUserIp'
+import { Spinner } from '@/components/ui/spinner'
 
 export default function BranchesPage() {
   const { user } = useAuth()
@@ -63,6 +64,7 @@ export default function BranchesPage() {
   const [showAssignModal, setShowAssignModal] = useState(false)
 
   const [isLoading, setIsLoading] = useState(false)
+  const [isFetchingBranches, setIsFetchingBranches] = useState(false)
   const [isSettingStatus, setIsSettingStatus] = useState(false)
   const [isActivating, setIsActivating] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -147,7 +149,7 @@ export default function BranchesPage() {
 
   const fetchBranches = async () => {
     try {
-      setIsLoading(true)
+      setIsFetchingBranches(true)
       const supabase = getSupabaseBrowserClient()
       if (!supabase) throw new Error('Supabase is not configured.')
       const branches = await getAllBranches(supabase);
@@ -163,7 +165,7 @@ export default function BranchesPage() {
     } catch (error) {
       console.error('Error fetching branches:', error)
     } finally {
-      setIsLoading(false)
+      setIsFetchingBranches(false)
     }
   }
 
@@ -297,7 +299,12 @@ export default function BranchesPage() {
           <CardTitle>All Branches</CardTitle>
         </CardHeader>
         <CardContent>
-          {branches.length === 0 ? (
+          {isFetchingBranches ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground" role="status">
+              <Spinner className="h-4 w-4" />
+              <span>Loading branches...</span>
+            </div>
+          ) : branches.length === 0 ? (
             <p className="text-muted-foreground text-center py-8">
               No branches yet. Create the first one.
             </p>
